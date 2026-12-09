@@ -2,6 +2,10 @@
 
 All notable changes to `homebridge-lutron-homeworks-qs` are documented in this file.
 
+## [0.0.4] - 2026-12-09
+
+- **Silence `MaxListenersExceededWarning`:** Call `this.setMaxListeners(0)` in `HomeWorksLipClient` so systems with 100+ outputs/keypads subscribing to `outputLevel` / `ledState` events do not trigger Node's default 10-listener warning.
+
 ## [0.0.3] - 2026-12-09
 
 - **Fix 149-Accessory Limit on Upgrades & Area Filtering:** Unregister stale cached accessories (such as `0.0.1` individual Phantom buttons or excluded areas) **before** registering new accessories so freed bridge slots are immediately available.

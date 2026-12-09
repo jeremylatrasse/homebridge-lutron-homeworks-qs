@@ -168,6 +168,8 @@ class HomeWorksLipClient extends node_events_1.EventEmitter {
     constructor(config, log) {
         super();
         this.log = log;
+        // Each output/keypad accessory subscribes to outputLevel/ledState events on this shared client.
+        this.setMaxListeners(0);
         const validation = validateHomeWorksHost(config.host);
         if (!validation.valid) {
             throw new Error(`[HomeWorksLipClient] ${validation.reason}`);

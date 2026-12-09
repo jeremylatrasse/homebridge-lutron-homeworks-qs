@@ -174,6 +174,8 @@ export class HomeWorksLipClient extends EventEmitter {
     private readonly log: LoggerLike,
   ) {
     super();
+    // Each output/keypad accessory subscribes to outputLevel/ledState events on this shared client.
+    this.setMaxListeners(0);
     const validation = validateHomeWorksHost(config.host);
     if (!validation.valid) {
       throw new Error(`[HomeWorksLipClient] ${validation.reason}`);
