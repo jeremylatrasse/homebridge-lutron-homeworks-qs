@@ -2,6 +2,10 @@
 
 All notable changes to `homebridge-lutron-homeworks-qs` are documented in this file.
 
+## [0.0.7] - 2026-12-09
+
+- **Garage Doors / Gates (`garageDoors`):** Combine separate Open, Close, and optional Stop `CCO_PULSED` outputs + a CCI or Keypad/Phantom LED sensor into a single HomeKit `GarageDoorOpener` accessory (`HomeWorksGarageDoorAccessory`), with tap-to-stop while moving and automatic hiding of the individual source switches.
+
 ## [0.0.6] - 2026-12-09
 
 - **Auto-Prefix Room/Area Names (`prefixAreaName`, default `true`):** Automatically prefixes the cleaned Lutron room name to output names (e.g. `303 Master Bath` + `Exhaust Fan` → `Master Bath Exhaust Fan`), eliminating dozens of identical `Exhaust Fan`, `Downlights`, and `Shade 001` names in HomeKit without changing accessory UUIDs.
