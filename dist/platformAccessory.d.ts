@@ -35,3 +35,16 @@ export declare class HomeWorksButtonAccessory {
     private readonly service;
     constructor(platform: HomeWorksQsPlatform, accessory: PlatformAccessory, client: HomeWorksLipClient, device: HomeWorksDevice, button: HomeWorksButton);
 }
+/**
+ * Exposes an entire HomeWorks QS Keypad (e.g. a Phantom Keypad) as 1 unified HomeKit accessory
+ * containing one Switch service per button (with ConfiguredName + live LED feedback).
+ * Greatly reduces accessory count on a Child Bridge (e.g. 76 Phantom buttons -> 9 accessories).
+ */
+export declare class HomeWorksKeypadGroupedAccessory {
+    private readonly platform;
+    private readonly accessory;
+    private readonly client;
+    private readonly device;
+    private readonly buttonServices;
+    constructor(platform: HomeWorksQsPlatform, accessory: PlatformAccessory, client: HomeWorksLipClient, device: HomeWorksDevice);
+}

@@ -40,6 +40,7 @@ function normalizePlatformConfig(config) {
         processors.push({
             name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : `HomeWorks Processor ${idx + 1}`,
             host: typeof raw.host === 'string' ? raw.host.trim() : '',
+            backupHost: typeof raw.backupHost === 'string' && raw.backupHost.trim() ? raw.backupHost.trim() : undefined,
             port: parseIntOption(raw.port, settings_1.HOMEWORKS_DEFAULT_PORT, 1, 65535),
             httpPort: parseIntOption(raw.httpPort, settings_1.HOMEWORKS_DEFAULT_HTTP_PORT, 1, 65535),
             username: typeof raw.username === 'string' && raw.username.trim() ? raw.username.trim() : 'lutron',
@@ -47,6 +48,7 @@ function normalizePlatformConfig(config) {
             exposeOutputs: raw.exposeOutputs !== false,
             exposePhantomButtons: raw.exposePhantomButtons !== false,
             exposePhysicalKeypads: raw.exposePhysicalKeypads === true,
+            keypadAccessoryMode: raw.keypadAccessoryMode === 'individual' ? 'individual' : 'grouped',
             includeAreas: normalizeStringList(raw.includeAreas),
             excludeAreas: normalizeStringList(raw.excludeAreas),
         });
@@ -112,6 +114,8 @@ class HomeWorksQsPlatform {
             return;
         }
         const activeUUIDs = new Set();
+        const seenOutputIds = new Set();
+        const seenDeviceIds = new Set();
         for (const [idx, proc] of processors.entries()) {
             if (!proc.host) {
                 this.log.warn(`Processor #${idx + 1} (${proc.name}) is missing host/IP. Skipping.`);
@@ -126,6 +130,7 @@ class HomeWorksQsPlatform {
             try {
                 db = await (0, lipClient_1.fetchHomeWorksDatabase)({
                     host: proc.host,
+                    backupHost: proc.backupHost,
                     httpPort: proc.httpPort,
                     username: proc.username,
                     password: proc.password,
@@ -139,6 +144,7 @@ class HomeWorksQsPlatform {
             }
             const client = new lipClient_1.HomeWorksLipClient({
                 host: proc.host,
+                backupHost: proc.backupHost,
                 port: proc.port,
                 httpPort: proc.httpPort,
                 username: proc.username,
@@ -148,18 +154,31 @@ class HomeWorksQsPlatform {
             const includeAreas = proc.includeAreas || [];
             const excludeAreas = proc.excludeAreas || [];
             const outputsToExpose = proc.exposeOutputs
-                ? db.outputs.filter((o) => shouldIncludeArea(o.areaPath, includeAreas, excludeAreas))
+                ? db.outputs.filter((o) => {
+                    if (seenOutputIds.has(o.integrationId)) {
+                        return false;
+                    }
+                    if (!shouldIncludeArea(o.areaPath, includeAreas, excludeAreas)) {
+                        return false;
+                    }
+                    seenOutputIds.add(o.integrationId);
+                    return true;
+                })
                 : [];
             const devicesToExpose = db.devices.filter((d) => {
-                if (d.buttons.length === 0) {
+                if (d.buttons.length === 0 || seenDeviceIds.has(d.integrationId)) {
                     return false;
                 }
-                if (d.isPhantom) {
-                    return proc.exposePhantomButtons !== false;
+                const allowed = d.isPhantom
+                    ? proc.exposePhantomButtons !== false && shouldIncludeArea(d.areaPath, includeAreas, excludeAreas)
+                    : proc.exposePhysicalKeypads === true && shouldIncludeArea(d.areaPath, includeAreas, excludeAreas);
+                if (allowed) {
+                    seenDeviceIds.add(d.integrationId);
                 }
-                return proc.exposePhysicalKeypads === true && shouldIncludeArea(d.areaPath, includeAreas, excludeAreas);
+                return allowed;
             });
             const processorKey = proc.host.toLowerCase();
+            const keypadMode = proc.keypadAccessoryMode === 'individual' ? 'individual' : 'grouped';
             for (const output of outputsToExpose) {
                 const uuid = this.api.hap.uuid.generate(`homeworks-qs:${processorKey}:output:${output.integrationId}`);
                 activeUUIDs.add(uuid);
@@ -178,21 +197,40 @@ class HomeWorksQsPlatform {
                 }
             }
             for (const device of devicesToExpose) {
-                for (const button of device.buttons) {
-                    const uuid = this.api.hap.uuid.generate(`homeworks-qs:${processorKey}:device:${device.integrationId}:btn:${button.componentNumber}`);
+                if (keypadMode === 'grouped') {
+                    const uuid = this.api.hap.uuid.generate(`homeworks-qs:${processorKey}:device:${device.integrationId}:grouped`);
                     activeUUIDs.add(uuid);
-                    const displayName = (0, platformAccessory_1.sanitizeHomeKitName)(button.displayName, `${device.name} Button ${button.componentNumber}`);
+                    const displayName = (0, platformAccessory_1.sanitizeHomeKitName)(device.areaName && device.isPhantom ? `${device.areaName} ${device.name}` : device.name, `Keypad ${device.integrationId}`);
                     const existing = this.accessories.find((a) => a.UUID === uuid);
                     if (existing) {
                         existing.displayName = displayName;
-                        new platformAccessory_1.HomeWorksButtonAccessory(this, existing, client, device, button);
+                        new platformAccessory_1.HomeWorksKeypadGroupedAccessory(this, existing, client, device);
                         this.api.updatePlatformAccessories([existing]);
                     }
                     else {
                         const acc = new this.api.platformAccessory(displayName, uuid);
-                        new platformAccessory_1.HomeWorksButtonAccessory(this, acc, client, device, button);
+                        new platformAccessory_1.HomeWorksKeypadGroupedAccessory(this, acc, client, device);
                         this.api.registerPlatformAccessories(settings_1.PLUGIN_NAME, this.registeredPlatformName, [acc]);
                         this.accessories.push(acc);
+                    }
+                }
+                else {
+                    for (const button of device.buttons) {
+                        const uuid = this.api.hap.uuid.generate(`homeworks-qs:${processorKey}:device:${device.integrationId}:btn:${button.componentNumber}`);
+                        activeUUIDs.add(uuid);
+                        const displayName = (0, platformAccessory_1.sanitizeHomeKitName)(button.displayName, `${device.name} Button ${button.componentNumber}`);
+                        const existing = this.accessories.find((a) => a.UUID === uuid);
+                        if (existing) {
+                            existing.displayName = displayName;
+                            new platformAccessory_1.HomeWorksButtonAccessory(this, existing, client, device, button);
+                            this.api.updatePlatformAccessories([existing]);
+                        }
+                        else {
+                            const acc = new this.api.platformAccessory(displayName, uuid);
+                            new platformAccessory_1.HomeWorksButtonAccessory(this, acc, client, device, button);
+                            this.api.registerPlatformAccessories(settings_1.PLUGIN_NAME, this.registeredPlatformName, [acc]);
+                            this.accessories.push(acc);
+                        }
                     }
                 }
             }

@@ -96,44 +96,56 @@ function validateHomeWorksHost(host) {
     return { valid: true };
 }
 /**
- * Fetches and parses `DbXmlInfo.xml` from a HomeWorks QS processor over HTTP.
+ * Fetches and parses `DbXmlInfo.xml` from a HomeWorks QS processor over HTTP,
+ * with optional failover to `backupHost`.
  */
-function fetchHomeWorksDatabase(options) {
-    const port = options.httpPort || settings_1.HOMEWORKS_DEFAULT_HTTP_PORT;
-    const username = options.username ?? 'lutron';
-    const password = options.password ?? 'lutron';
-    const timeoutMs = options.timeoutMs ?? 8000;
-    const authHeader = `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`;
-    return new Promise((resolve, reject) => {
-        const req = http.get({
-            host: options.host,
-            port,
-            path: '/DbXmlInfo.xml',
-            headers: { Authorization: authHeader },
-            timeout: timeoutMs,
-        }, (res) => {
-            if (!res.statusCode || res.statusCode < 200 || res.statusCode >= 300) {
-                res.resume();
-                reject(new Error(`HTTP ${res.statusCode ?? 'unknown'} fetching /DbXmlInfo.xml from ${options.host}:${port}`));
-                return;
-            }
-            const chunks = [];
-            res.on('data', (chunk) => chunks.push(chunk));
-            res.on('end', () => {
-                try {
-                    const xml = Buffer.concat(chunks).toString('utf8');
-                    resolve((0, xmlParser_1.parseHomeWorksXml)(xml));
+async function fetchHomeWorksDatabase(options) {
+    const fetchSingle = (targetHost) => {
+        const port = options.httpPort || settings_1.HOMEWORKS_DEFAULT_HTTP_PORT;
+        const username = options.username ?? 'lutron';
+        const password = options.password ?? 'lutron';
+        const timeoutMs = options.timeoutMs ?? 8000;
+        const authHeader = `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`;
+        return new Promise((resolve, reject) => {
+            const req = http.get({
+                host: targetHost,
+                port,
+                path: '/DbXmlInfo.xml',
+                headers: { Authorization: authHeader },
+                timeout: timeoutMs,
+            }, (res) => {
+                if (!res.statusCode || res.statusCode < 200 || res.statusCode >= 300) {
+                    res.resume();
+                    reject(new Error(`HTTP ${res.statusCode ?? 'unknown'} fetching /DbXmlInfo.xml from ${targetHost}:${port}`));
+                    return;
                 }
-                catch (err) {
-                    reject(err);
-                }
+                const chunks = [];
+                res.on('data', (chunk) => chunks.push(chunk));
+                res.on('end', () => {
+                    try {
+                        const xml = Buffer.concat(chunks).toString('utf8');
+                        resolve((0, xmlParser_1.parseHomeWorksXml)(xml));
+                    }
+                    catch (err) {
+                        reject(err);
+                    }
+                });
             });
+            req.on('timeout', () => {
+                req.destroy(new Error(`Timeout fetching /DbXmlInfo.xml from ${targetHost}:${port}`));
+            });
+            req.on('error', reject);
         });
-        req.on('timeout', () => {
-            req.destroy(new Error(`Timeout fetching /DbXmlInfo.xml from ${options.host}:${port}`));
-        });
-        req.on('error', reject);
-    });
+    };
+    try {
+        return await fetchSingle(options.host);
+    }
+    catch (primaryErr) {
+        if (options.backupHost && options.backupHost.trim() && options.backupHost.trim() !== options.host.trim()) {
+            return await fetchSingle(options.backupHost.trim());
+        }
+        throw primaryErr;
+    }
 }
 /**
  * Lutron Integration Protocol (LIP) TCP/Telnet client for HomeWorks QS (default port 23).
@@ -146,6 +158,7 @@ class HomeWorksLipClient extends node_events_1.EventEmitter {
     socket = null;
     authState = 'disconnected';
     isDestroyed = false;
+    activeHost;
     buffer = '';
     commandQueue = [];
     reconnectTimer;
@@ -159,8 +172,16 @@ class HomeWorksLipClient extends node_events_1.EventEmitter {
         if (!validation.valid) {
             throw new Error(`[HomeWorksLipClient] ${validation.reason}`);
         }
+        const backupHost = typeof config.backupHost === 'string' ? config.backupHost.trim() : '';
+        if (backupHost) {
+            const backupValidation = validateHomeWorksHost(backupHost);
+            if (!backupValidation.valid) {
+                throw new Error(`[HomeWorksLipClient] Invalid backupHost: ${backupValidation.reason}`);
+            }
+        }
         this.config = {
             host: config.host.trim(),
+            backupHost,
             port: config.port || settings_1.HOMEWORKS_DEFAULT_PORT,
             httpPort: config.httpPort || settings_1.HOMEWORKS_DEFAULT_HTTP_PORT,
             username: config.username ?? 'lutron',
@@ -169,6 +190,7 @@ class HomeWorksLipClient extends node_events_1.EventEmitter {
             heartbeatInterval: config.heartbeatInterval || 30,
             connectTimeoutMs: config.connectTimeoutMs || 5000,
         };
+        this.activeHost = this.config.host;
     }
     isReady() {
         return this.authState === 'ready' && this.socket !== null && !this.socket.destroyed;
@@ -218,7 +240,7 @@ class HomeWorksLipClient extends node_events_1.EventEmitter {
         }
         this.authState = 'connecting';
         this.buffer = '';
-        this.log.debug(`[${this.config.host}] Connecting to HomeWorks QS LIP on port ${this.config.port}...`);
+        this.log.debug(`[${this.activeHost}] Connecting to HomeWorks QS LIP on port ${this.config.port}...`);
         const socket = new net.Socket();
         this.socket = socket;
         socket.setNoDelay(true);
@@ -227,7 +249,7 @@ class HomeWorksLipClient extends node_events_1.EventEmitter {
         this.connectTimeoutTimer = setTimeout(() => {
             this.connectTimeoutTimer = undefined;
             if (this.authState !== 'ready') {
-                this.log.warn(`[${this.config.host}] LIP connect/login timed out after ${this.config.connectTimeoutMs}ms`);
+                this.log.warn(`[${this.activeHost}] LIP connect/login timed out after ${this.config.connectTimeoutMs}ms`);
                 this.handleSocketClose();
             }
         }, this.config.connectTimeoutMs);
@@ -236,7 +258,7 @@ class HomeWorksLipClient extends node_events_1.EventEmitter {
                 return;
             }
             this.authState = 'awaiting_login';
-            this.log.debug(`[${this.config.host}] TCP connected, waiting for LIP login prompt...`);
+            this.log.debug(`[${this.activeHost}] TCP connected, waiting for LIP login prompt...`);
         });
         socket.on('data', (chunk) => {
             if (this.socket !== socket) {
@@ -256,7 +278,7 @@ class HomeWorksLipClient extends node_events_1.EventEmitter {
             }
             this.handleSocketClose();
         });
-        socket.connect(this.config.port, this.config.host);
+        socket.connect(this.config.port, this.activeHost);
     }
     disconnect() {
         this.clearConnectTimeout();
@@ -302,6 +324,9 @@ class HomeWorksLipClient extends node_events_1.EventEmitter {
         this.disconnect();
         if (wasReady) {
             this.emit('disconnected');
+        }
+        if (this.config.backupHost && this.config.backupHost !== this.config.host) {
+            this.activeHost = this.activeHost === this.config.host ? this.config.backupHost : this.config.host;
         }
         if (!this.isDestroyed && !this.reconnectTimer) {
             this.reconnectTimer = setTimeout(() => {

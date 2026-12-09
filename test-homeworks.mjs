@@ -11,7 +11,7 @@ import {
   normalizePlatformConfig,
   shouldIncludeArea,
 } from './dist/platform.js';
-import { sanitizeHomeKitName } from './dist/platformAccessory.js';
+import { HomeWorksKeypadGroupedAccessory, sanitizeHomeKitName } from './dist/platformAccessory.js';
 import { PLATFORM_NAME, PLUGIN_NAME } from './dist/settings.js';
 import { classifyOutputType, parseHomeWorksXml } from './dist/xmlParser.js';
 
@@ -189,10 +189,52 @@ console.log('  ✓ Mock LIP Telnet login, output query & Phantom button press/re
 
   const normalized = normalizePlatformConfig({
     platform: 'HomeWorksQS',
-    processors: [{ host: '172.16.1.81' }],
+    processors: [{ host: '172.16.1.81', backupHost: '172.16.1.82' }],
   });
   assert.strictEqual(normalized.processors.length, 1);
   assert.strictEqual(normalized.processors[0].exposePhantomButtons, true);
+  assert.strictEqual(normalized.processors[0].backupHost, '172.16.1.82');
+  assert.strictEqual(normalized.processors[0].keypadAccessoryMode, 'grouped');
+
+  // Verify grouped keypad accessory creates 1 accessory with Switch services per button + LED sync
+  const groupedServices = [];
+  const fakeChar = () => ({ onGet() { return this; }, onSet() { return this; } });
+  const makeFakeSvc = (name, subtype) => {
+    const values = new Map();
+    return {
+      displayName: name,
+      subtype,
+      setCharacteristic(k, v) { values.set(k, v); return this; },
+      updateCharacteristic(k, v) { values.set(k, v); return this; },
+      getCharacteristic() { return fakeChar(); },
+      addOptionalCharacteristic() { return this; },
+      testCharacteristic() { return true; },
+      _values: values,
+    };
+  };
+  const groupedAcc = {
+    services: [],
+    getService: () => makeFakeSvc('Info', 'info'),
+    getServiceById: (_t, st) => groupedServices.find((s) => s.subtype === st),
+    addService: (_t, n, st) => {
+      const s = makeFakeSvc(n, st);
+      groupedServices.push(s);
+      return s;
+    },
+    removeService: () => {},
+  };
+  const testLip = new HomeWorksLipClient({ host: '127.0.0.1', backupHost: '127.0.0.2' }, silentLog);
+  new HomeWorksKeypadGroupedAccessory(
+    { Service: { AccessoryInformation: 'Info', Switch: 'Switch' }, Characteristic: { Name: 'Name', ConfiguredName: 'ConfiguredName', Manufacturer: 'Manufacturer', Model: 'Model', SerialNumber: 'SerialNumber', FirmwareRevision: 'FirmwareRevision', On: 'On' } },
+    groupedAcc,
+    testLip,
+    parsed.devices[0],
+  );
+  assert.strictEqual(groupedServices.length, 1);
+  assert.strictEqual(groupedServices[0].subtype, 'btn-1');
+  testLip.emit('ledState', 91, 81, 1);
+  assert.strictEqual(groupedServices[0]._values.get('On'), true);
+  testLip.stop();
 
   const hapWarnings = [];
   const p = new HomeWorksQsPlatform(

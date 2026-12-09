@@ -279,3 +279,103 @@ export class HomeWorksButtonAccessory {
     }
   }
 }
+
+/**
+ * Exposes an entire HomeWorks QS Keypad (e.g. a Phantom Keypad) as 1 unified HomeKit accessory
+ * containing one Switch service per button (with ConfiguredName + live LED feedback).
+ * Greatly reduces accessory count on a Child Bridge (e.g. 76 Phantom buttons -> 9 accessories).
+ */
+export class HomeWorksKeypadGroupedAccessory {
+  private readonly buttonServices = new Map<number, Service>();
+
+  constructor(
+    private readonly platform: HomeWorksQsPlatform,
+    private readonly accessory: PlatformAccessory,
+    private readonly client: HomeWorksLipClient,
+    private readonly device: HomeWorksDevice,
+  ) {
+    const { Service, Characteristic } = this.platform;
+    const keypadName = sanitizeHomeKitName(
+      device.areaName && device.isPhantom ? `${device.areaName} ${device.name}` : device.name,
+      `Keypad ${device.integrationId}`,
+    );
+
+    const infoService = this.accessory.getService(Service.AccessoryInformation)!;
+    infoService
+      .setCharacteristic(Characteristic.Name, keypadName)
+      .setCharacteristic(Characteristic.Manufacturer, 'Lutron')
+      .setCharacteristic(
+        Characteristic.Model,
+        device.isPhantom ? 'HomeWorks QS Phantom Keypad' : `HomeWorks QS (${device.deviceType})`,
+      )
+      .setCharacteristic(Characteristic.SerialNumber, `HWQS-DEV-${device.integrationId}`)
+      .setCharacteristic(Characteristic.FirmwareRevision, PLUGIN_VERSION);
+
+    const activeSubtypes = new Set<string>();
+
+    for (const button of device.buttons) {
+      const btnName = sanitizeHomeKitName(
+        button.displayName,
+        `${keypadName} Button ${button.componentNumber}`,
+      );
+      const subtype = `btn-${button.componentNumber}`;
+      activeSubtypes.add(subtype);
+
+      let svc = this.accessory.getServiceById(Service.Switch, subtype);
+      if (!svc) {
+        svc = this.accessory.addService(Service.Switch, btnName, subtype);
+      }
+      svc.displayName = btnName;
+      svc.setCharacteristic(Characteristic.Name, btnName);
+      if (!svc.testCharacteristic(Characteristic.ConfiguredName)) {
+        svc.addOptionalCharacteristic(Characteristic.ConfiguredName);
+      }
+      svc.setCharacteristic(Characteristic.ConfiguredName, btnName);
+
+      const ledComp = button.ledComponentNumber;
+      svc
+        .getCharacteristic(Characteristic.On)
+        .onGet(() => {
+          if (ledComp !== undefined) {
+            return (this.client.ledStates.get(`${this.device.integrationId}:${ledComp}`) ?? 0) > 0;
+          }
+          return false;
+        })
+        .onSet((value: CharacteristicValue) => {
+          const on = Boolean(value);
+          if (on || ledComp !== undefined) {
+            this.client.triggerButton(this.device.integrationId, button.componentNumber);
+          }
+          if (ledComp === undefined) {
+            const timer = setTimeout(() => {
+              svc!.updateCharacteristic(Characteristic.On, false);
+            }, 350);
+            timer.unref();
+          }
+        });
+
+      this.buttonServices.set(button.componentNumber, svc);
+    }
+
+    // Remove stale button services if keypad layout changed
+    for (const existing of [...this.accessory.services]) {
+      if (existing.subtype?.startsWith('btn-') && !activeSubtypes.has(existing.subtype)) {
+        this.accessory.removeService(existing);
+      }
+    }
+
+    this.client.on('ledState', (deviceId: number, component: number, state: number) => {
+      if (deviceId !== this.device.integrationId) {
+        return;
+      }
+      for (const button of this.device.buttons) {
+        if (button.ledComponentNumber === component) {
+          const svc = this.buttonServices.get(button.componentNumber);
+          if (svc) {
+            svc.updateCharacteristic(Characteristic.On, state > 0);
+          }
+        }
+      }
+    });
+  }
+}

@@ -2,6 +2,12 @@
 
 All notable changes to `homebridge-lutron-homeworks-qs` are documented in this file.
 
+## [0.0.2] - 2026-12-09
+
+- **Grouped Keypads (`keypadAccessoryMode: "grouped"`):** Defaulted Phantom & physical keypads to 1 HomeKit accessory per keypad (containing Switch services for each button with `ConfiguredName` and live LED sync), reducing 76 Phantom buttons to 9 accessories so the entire system fits under the 149-accessory bridge limit.
+- **Multi-Bridge Floor/Room Splitting (`singular: false`):** Enabled multiple `HomeWorksQS` platform instances so users can create separate Child Bridges per floor, room, or Phantom group using `includeAreas` / `excludeAreas`.
+- **Two-Processor Failover (`backupHost`) & Deduplication:** Added `backupHost` failover for HTTP `DbXmlInfo.xml` and LIP Telnet connections (e.g. primary `172.16.1.81`, backup `172.16.1.82`) plus Integration ID deduplication across processors.
+
 ## [0.0.1] - 2026-12-09
 
 - Initial release for **Lutron HomeWorks QS** processors (`Node.js 26.14` and `Homebridge 2.5.1` compatible, zero runtime dependencies).

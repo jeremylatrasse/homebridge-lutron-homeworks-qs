@@ -138,15 +138,17 @@
         body.innerHTML =
           '<div class="row g-2 mb-2">' +
             '<div class="col-md-4"><label class="hw-label">Name</label><input type="text" class="form-control form-control-sm" data-f="name" /></div>' +
-            '<div class="col-md-4"><label class="hw-label">IP / Hostname</label><input type="text" class="form-control form-control-sm" data-f="host" /></div>' +
-            '<div class="col-md-2"><label class="hw-label">LIP Port</label><input type="number" min="1" max="65535" class="form-control form-control-sm" data-f="port" /></div>' +
-            '<div class="col-md-2"><label class="hw-label">HTTP Port</label><input type="number" min="1" max="65535" class="form-control form-control-sm" data-f="httpPort" /></div>' +
+            '<div class="col-md-3"><label class="hw-label">Primary IP / Host</label><input type="text" class="form-control form-control-sm" data-f="host" placeholder="172.16.1.81" /></div>' +
+            '<div class="col-md-3"><label class="hw-label">Backup Failover IP</label><input type="text" class="form-control form-control-sm" data-f="backupHost" placeholder="172.16.1.82" /></div>' +
+            '<div class="col-md-1"><label class="hw-label">LIP</label><input type="number" min="1" max="65535" class="form-control form-control-sm" data-f="port" /></div>' +
+            '<div class="col-md-1"><label class="hw-label">HTTP</label><input type="number" min="1" max="65535" class="form-control form-control-sm" data-f="httpPort" /></div>' +
           '</div>' +
           '<div class="row g-2 mb-2">' +
-            '<div class="col-md-3"><label class="hw-label">Username</label><input type="text" class="form-control form-control-sm" data-f="username" /></div>' +
-            '<div class="col-md-3"><label class="hw-label">Password</label><input type="password" class="form-control form-control-sm" data-f="password" /></div>' +
-            '<div class="col-md-3"><label class="hw-label">Include Areas (comma-sep)</label><input type="text" class="form-control form-control-sm" data-f="includeAreas" placeholder="All areas" /></div>' +
-            '<div class="col-md-3"><label class="hw-label">Exclude Areas (comma-sep)</label><input type="text" class="form-control form-control-sm" data-f="excludeAreas" placeholder="None" /></div>' +
+            '<div class="col-md-2"><label class="hw-label">Username</label><input type="text" class="form-control form-control-sm" data-f="username" /></div>' +
+            '<div class="col-md-2"><label class="hw-label">Password</label><input type="password" class="form-control form-control-sm" data-f="password" /></div>' +
+            '<div class="col-md-3"><label class="hw-label">Keypad Mode</label><select class="form-select form-select-sm" data-f="keypadAccessoryMode"><option value="grouped">Grouped (1/keypad)</option><option value="individual">Individual (1/button)</option></select></div>' +
+            '<div class="col-md-2"><label class="hw-label">Include Areas</label><input type="text" class="form-control form-control-sm" data-f="includeAreas" placeholder="e.g., 1: Main floor" /></div>' +
+            '<div class="col-md-3"><label class="hw-label">Exclude Areas</label><input type="text" class="form-control form-control-sm" data-f="excludeAreas" placeholder="e.g., UNKNOWNS" /></div>' +
           '</div>' +
           '<div class="d-flex flex-wrap gap-3 mt-2">' +
             '<label class="form-check-label"><input type="checkbox" class="form-check-input me-1" data-f="exposeOutputs" /> Expose Lights/Shades/Fans</label>' +
@@ -174,10 +176,14 @@
 
         bind('[data-f="name"]', 'name');
         bind('[data-f="host"]', 'host', (v) => v.trim());
+        bind('[data-f="backupHost"]', 'backupHost', (v) => v.trim() || undefined);
         bind('[data-f="port"]', 'port', (v) => Number(v) || 23);
         bind('[data-f="httpPort"]', 'httpPort', (v) => Number(v) || 80);
         bind('[data-f="username"]', 'username');
         bind('[data-f="password"]', 'password');
+        const modeSel = body.querySelector('[data-f="keypadAccessoryMode"]');
+        modeSel.value = proc.keypadAccessoryMode === 'individual' ? 'individual' : 'grouped';
+        modeSel.addEventListener('change', () => { proc.keypadAccessoryMode = modeSel.value; validateAndSync(); });
         bind('[data-f="includeAreas"]', 'includeAreas', (v) => v.split(',').map((s) => s.trim()).filter(Boolean));
         bind('[data-f="excludeAreas"]', 'excludeAreas', (v) => v.split(',').map((s) => s.trim()).filter(Boolean));
         bind('[data-f="exposeOutputs"]', 'exposeOutputs');

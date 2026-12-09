@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import { ParsedHomeWorksDatabase } from './xmlParser';
 export interface HomeWorksClientConfig {
     host: string;
+    backupHost?: string;
     port?: number;
     httpPort?: number;
     username?: string;
@@ -25,10 +26,12 @@ export declare function validateHomeWorksHost(host: string): {
     reason?: string;
 };
 /**
- * Fetches and parses `DbXmlInfo.xml` from a HomeWorks QS processor over HTTP.
+ * Fetches and parses `DbXmlInfo.xml` from a HomeWorks QS processor over HTTP,
+ * with optional failover to `backupHost`.
  */
 export declare function fetchHomeWorksDatabase(options: {
     host: string;
+    backupHost?: string;
     httpPort?: number;
     username?: string;
     password?: string;
@@ -45,6 +48,7 @@ export declare class HomeWorksLipClient extends EventEmitter {
     private socket;
     private authState;
     private isDestroyed;
+    private activeHost;
     private buffer;
     private commandQueue;
     private reconnectTimer?;

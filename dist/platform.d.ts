@@ -1,7 +1,9 @@
 import type { API, Characteristic, DynamicPlatformPlugin, Logger, PlatformAccessory, PlatformConfig, Service } from 'homebridge';
+export type KeypadAccessoryMode = 'grouped' | 'individual';
 export interface HomeWorksProcessorConfig {
     name: string;
     host: string;
+    backupHost?: string;
     port?: number;
     httpPort?: number;
     username?: string;
@@ -9,6 +11,7 @@ export interface HomeWorksProcessorConfig {
     exposeOutputs?: boolean;
     exposePhantomButtons?: boolean;
     exposePhysicalKeypads?: boolean;
+    keypadAccessoryMode?: KeypadAccessoryMode;
     includeAreas?: string[];
     excludeAreas?: string[];
 }

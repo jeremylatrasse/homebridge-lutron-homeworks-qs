@@ -1,7 +1,7 @@
 {
   "pluginAlias": "HomeWorksQS",
   "pluginType": "platform",
-  "singular": true,
+  "singular": false,
   "customUi": true,
   "strictValidation": true,
   "fixArrays": true,
@@ -32,9 +32,15 @@
               "default": "HomeWorks QS"
             },
             "host": {
-              "title": "IP Address / Hostname",
+              "title": "Primary IP Address / Hostname",
               "type": "string",
               "placeholder": "172.16.1.81",
+              "pattern": "^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(\\.(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])){3}|(([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9\\-]*[a-zA-Z0-9])\\.)*([A-Za-z]|[A-Za-z][A-Za-z0-9\\-]*[A-Za-z0-9]))$"
+            },
+            "backupHost": {
+              "title": "Backup / Failover Processor IP (Optional)",
+              "type": "string",
+              "placeholder": "172.16.1.82",
               "pattern": "^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(\\.(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])){3}|(([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9\\-]*[a-zA-Z0-9])\\.)*([A-Za-z]|[A-Za-z][A-Za-z0-9\\-]*[A-Za-z0-9]))$"
             },
             "port": {
@@ -77,6 +83,15 @@
               "title": "Expose Physical Wall Keypad Buttons",
               "type": "boolean",
               "default": false
+            },
+            "keypadAccessoryMode": {
+              "title": "Keypad Accessory Mode",
+              "type": "string",
+              "default": "grouped",
+              "oneOf": [
+                { "title": "Grouped (1 accessory per keypad — recommended)", "enum": ["grouped"] },
+                { "title": "Individual (1 accessory per button)", "enum": ["individual"] }
+              ]
             },
             "includeAreas": {
               "title": "Include Areas (Optional)",
