@@ -139,20 +139,35 @@
                     "type": "string",
                     "placeholder": "Front Gate"
                   },
+                  "actionType": {
+                    "title": "Command Type",
+                    "type": "string",
+                    "default": "output",
+                    "oneOf": [
+                      { "title": "Output (#OUTPUT)", "enum": ["output"] },
+                      { "title": "Keypad / Phantom Button (#DEVICE)", "enum": ["button"] }
+                    ]
+                  },
+                  "actionDeviceId": {
+                    "title": "Keypad / Phantom Device ID (when Command Type is Button)",
+                    "type": "integer",
+                    "minimum": 1,
+                    "x-schema-form": { "type": "number" }
+                  },
                   "openOutputId": {
-                    "title": "Open Output Integration ID",
+                    "title": "Open Output ID (or Button #)",
                     "type": "integer",
                     "minimum": 1,
                     "x-schema-form": { "type": "number" }
                   },
                   "closeOutputId": {
-                    "title": "Close Output Integration ID",
+                    "title": "Close Output ID (or Button #)",
                     "type": "integer",
                     "minimum": 1,
                     "x-schema-form": { "type": "number" }
                   },
                   "stopOutputId": {
-                    "title": "Stop Output Integration ID (Optional)",
+                    "title": "Stop Output ID (or Button #, Optional)",
                     "type": "integer",
                     "minimum": 1,
                     "x-schema-form": { "type": "number" }

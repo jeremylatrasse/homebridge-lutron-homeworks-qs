@@ -39,6 +39,8 @@ export interface AccessoryOverride {
 
 export interface GarageDoorConfig {
   name: string;
+  actionType: 'output' | 'button';
+  actionDeviceId?: number;
   openOutputId: number;
   closeOutputId: number;
   stopOutputId?: number;
@@ -132,9 +134,14 @@ function normalizeGarageDoors(value: unknown): GarageDoorConfig[] {
     }
     const raw = item as Partial<GarageDoorConfig>;
     const name = typeof raw.name === 'string' ? raw.name.trim() : '';
+    const actionType: 'output' | 'button' = raw.actionType === 'button' ? 'button' : 'output';
+    const actionDeviceId = parseIntOption(raw.actionDeviceId, 0, 1, 999999);
     const openOutputId = parseIntOption(raw.openOutputId, 0, 1, 999999);
     const closeOutputId = parseIntOption(raw.closeOutputId, 0, 1, 999999);
     if (!name || openOutputId <= 0 || closeOutputId <= 0) {
+      continue;
+    }
+    if (actionType === 'button' && actionDeviceId <= 0) {
       continue;
     }
     const stopOutputId = parseIntOption(raw.stopOutputId, 0, 1, 999999);
@@ -143,6 +150,8 @@ function normalizeGarageDoors(value: unknown): GarageDoorConfig[] {
 
     result.push({
       name,
+      actionType,
+      actionDeviceId: actionType === 'button' ? actionDeviceId : undefined,
       openOutputId,
       closeOutputId,
       stopOutputId: stopOutputId > 0 ? stopOutputId : undefined,
@@ -359,7 +368,7 @@ export class HomeWorksQsPlatform implements DynamicPlatformPlugin {
       const garageDoors = proc.garageDoors || [];
       const hiddenGarageOutputIds = new Set<number>();
       for (const gd of garageDoors) {
-        if (gd.hideSourceOutputs) {
+        if (gd.hideSourceOutputs && gd.actionType !== 'button') {
           hiddenGarageOutputIds.add(gd.openOutputId);
           hiddenGarageOutputIds.add(gd.closeOutputId);
           if (gd.stopOutputId !== undefined) {

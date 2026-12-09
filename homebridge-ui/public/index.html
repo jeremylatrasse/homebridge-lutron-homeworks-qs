@@ -215,11 +215,15 @@
             gdRow.innerHTML =
               '<div class="row g-2 align-items-end mb-2">' +
                 '<div class="col-md-3"><label class="hw-label">Name</label><input type="text" class="form-control form-control-sm" data-gd="name" placeholder="Camelia Gate" /></div>' +
-                '<div class="col-md-2"><label class="hw-label">Open ID</label><input type="number" min="1" class="form-control form-control-sm" data-gd="openOutputId" placeholder="198" /></div>' +
-                '<div class="col-md-2"><label class="hw-label">Close ID</label><input type="number" min="1" class="form-control form-control-sm" data-gd="closeOutputId" placeholder="199" /></div>' +
-                '<div class="col-md-2"><label class="hw-label">Stop ID</label><input type="number" min="1" class="form-control form-control-sm" data-gd="stopOutputId" placeholder="200" /></div>' +
-                '<div class="col-md-2"><label class="hw-label">Travel (s)</label><input type="number" min="0" max="300" class="form-control form-control-sm" data-gd="travelTimeSeconds" /></div>' +
+                '<div class="col-md-3"><label class="hw-label">Command Type</label><select class="form-select form-select-sm" data-gd="actionType"><option value="output">Output (#OUTPUT)</option><option value="button">Keypad / Phantom Button (#DEVICE)</option></select></div>' +
+                '<div class="col-md-2"><label class="hw-label">Keypad Dev ID</label><input type="number" min="1" class="form-control form-control-sm" data-gd="actionDeviceId" placeholder="195" /></div>' +
+                '<div class="col-md-3"><label class="hw-label">Travel (s)</label><input type="number" min="0" max="300" class="form-control form-control-sm" data-gd="travelTimeSeconds" /></div>' +
                 '<div class="col-md-1 text-end"><button type="button" class="btn btn-outline-danger btn-sm" data-gd-del="1">✕</button></div>' +
+              '</div>' +
+              '<div class="row g-2 align-items-end mb-2">' +
+                '<div class="col-md-4"><label class="hw-label">Open Output ID / Btn #</label><input type="number" min="1" class="form-control form-control-sm" data-gd="openOutputId" placeholder="198 or 7" /></div>' +
+                '<div class="col-md-4"><label class="hw-label">Close Output ID / Btn #</label><input type="number" min="1" class="form-control form-control-sm" data-gd="closeOutputId" placeholder="200 or 9" /></div>' +
+                '<div class="col-md-4"><label class="hw-label">Stop Output ID / Btn #</label><input type="number" min="1" class="form-control form-control-sm" data-gd="stopOutputId" placeholder="199 or 8" /></div>' +
               '</div>' +
               '<div class="row g-2 align-items-end">' +
                 '<div class="col-md-2"><label class="hw-label">Sensor Dev ID</label><input type="number" min="1" class="form-control form-control-sm" data-gd="sensorDeviceId" placeholder="226" /></div>' +
@@ -237,7 +241,11 @@
                 el.checked = gd[prop] !== false;
                 el.addEventListener('change', () => { gd[prop] = el.checked; validateAndSync(); });
               } else if (el.tagName === 'SELECT') {
-                el.value = gd[prop] === 'cci' ? 'cci' : 'led';
+                if (prop === 'actionType') {
+                  el.value = gd[prop] === 'button' ? 'button' : 'output';
+                } else {
+                  el.value = gd[prop] === 'cci' ? 'cci' : 'led';
+                }
                 el.addEventListener('change', () => { gd[prop] = el.value; validateAndSync(); });
               } else {
                 el.value = gd[prop] ?? '';
@@ -254,6 +262,8 @@
             };
 
             bindGd('[data-gd="name"]', 'name', false);
+            bindGd('[data-gd="actionType"]', 'actionType', false);
+            bindGd('[data-gd="actionDeviceId"]', 'actionDeviceId', true);
             bindGd('[data-gd="openOutputId"]', 'openOutputId', true);
             bindGd('[data-gd="closeOutputId"]', 'closeOutputId', true);
             bindGd('[data-gd="stopOutputId"]', 'stopOutputId', true);
@@ -278,6 +288,8 @@
           if (!Array.isArray(proc.garageDoors)) proc.garageDoors = [];
           proc.garageDoors.push({
             name: '',
+            actionType: 'output',
+            actionDeviceId: undefined,
             openOutputId: undefined,
             closeOutputId: undefined,
             stopOutputId: undefined,

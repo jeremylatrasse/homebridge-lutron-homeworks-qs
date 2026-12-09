@@ -62,9 +62,14 @@ function normalizeGarageDoors(value) {
         }
         const raw = item;
         const name = typeof raw.name === 'string' ? raw.name.trim() : '';
+        const actionType = raw.actionType === 'button' ? 'button' : 'output';
+        const actionDeviceId = parseIntOption(raw.actionDeviceId, 0, 1, 999999);
         const openOutputId = parseIntOption(raw.openOutputId, 0, 1, 999999);
         const closeOutputId = parseIntOption(raw.closeOutputId, 0, 1, 999999);
         if (!name || openOutputId <= 0 || closeOutputId <= 0) {
+            continue;
+        }
+        if (actionType === 'button' && actionDeviceId <= 0) {
             continue;
         }
         const stopOutputId = parseIntOption(raw.stopOutputId, 0, 1, 999999);
@@ -72,6 +77,8 @@ function normalizeGarageDoors(value) {
         const sensorComponentNumber = parseIntOption(raw.sensorComponentNumber, 0, 1, 999999);
         result.push({
             name,
+            actionType,
+            actionDeviceId: actionType === 'button' ? actionDeviceId : undefined,
             openOutputId,
             closeOutputId,
             stopOutputId: stopOutputId > 0 ? stopOutputId : undefined,
@@ -249,7 +256,7 @@ class HomeWorksQsPlatform {
             const garageDoors = proc.garageDoors || [];
             const hiddenGarageOutputIds = new Set();
             for (const gd of garageDoors) {
-                if (gd.hideSourceOutputs) {
+                if (gd.hideSourceOutputs && gd.actionType !== 'button') {
                     hiddenGarageOutputIds.add(gd.openOutputId);
                     hiddenGarageOutputIds.add(gd.closeOutputId);
                     if (gd.stopOutputId !== undefined) {

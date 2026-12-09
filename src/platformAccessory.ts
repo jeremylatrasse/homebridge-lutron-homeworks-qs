@@ -535,7 +535,7 @@ export class HomeWorksGarageDoorAccessory {
     }
 
     this.platform.log.info(
-      `[GarageDoor "${displayName}"] Ready (open=${config.openOutputId}, close=${config.closeOutputId}, stop=${config.stopOutputId ?? 'none'}, sensor=${config.sensorDeviceId ?? 'none'}:${config.sensorComponentNumber ?? 'none'} [${config.sensorMode}], closedWhenActive=${config.closedWhenActive}, travel=${config.travelTimeSeconds}s)`,
+      `[GarageDoor "${displayName}"] Ready (type=${config.actionType}${config.actionType === 'button' ? `:${config.actionDeviceId}` : ''}, open=${config.openOutputId}, close=${config.closeOutputId}, stop=${config.stopOutputId ?? 'none'}, sensor=${config.sensorDeviceId ?? 'none'}:${config.sensorComponentNumber ?? 'none'} [${config.sensorMode}], closedWhenActive=${config.closedWhenActive}, travel=${config.travelTimeSeconds}s)`,
     );
   }
 
@@ -567,6 +567,20 @@ export class HomeWorksGarageDoorAccessory {
     }
   }
 
+  private triggerAction(targetId: number, label: string): void {
+    if (this.config.actionType === 'button' && this.config.actionDeviceId !== undefined) {
+      this.platform.log.info(
+        `[GarageDoor "${this.config.name}"] ${label} -> #DEVICE,${this.config.actionDeviceId},${targetId},3`,
+      );
+      this.client.triggerButton(this.config.actionDeviceId, targetId);
+    } else {
+      this.platform.log.info(
+        `[GarageDoor "${this.config.name}"] ${label} -> #OUTPUT,${targetId},1,100`,
+      );
+      this.client.setOutputLevel(targetId, 100);
+    }
+  }
+
   private handleTargetDoorStateSet(target: number): void {
     const { Characteristic } = this.platform;
     const isMoving =
@@ -577,16 +591,13 @@ export class HomeWorksGarageDoorAccessory {
       this.clearTravelTimer();
       this.targetDoorState = target;
       this.currentDoorState = Characteristic.CurrentDoorState.STOPPED;
-      this.platform.log.info(
-        `[GarageDoor "${this.config.name}"] Tap while moving -> STOP (#OUTPUT,${this.config.stopOutputId},1,100)`,
-      );
-      this.client.setOutputLevel(this.config.stopOutputId, 100);
+      this.triggerAction(this.config.stopOutputId, 'Tap while moving -> STOP');
       this.service.updateCharacteristic(Characteristic.CurrentDoorState, this.currentDoorState);
       return;
     }
 
     const wantsOpen = target === Characteristic.TargetDoorState.OPEN;
-    const outputId = wantsOpen ? this.config.openOutputId : this.config.closeOutputId;
+    const targetId = wantsOpen ? this.config.openOutputId : this.config.closeOutputId;
     this.targetDoorState = wantsOpen
       ? Characteristic.TargetDoorState.OPEN
       : Characteristic.TargetDoorState.CLOSED;
@@ -595,10 +606,7 @@ export class HomeWorksGarageDoorAccessory {
       : Characteristic.CurrentDoorState.CLOSING;
     this.service.updateCharacteristic(Characteristic.CurrentDoorState, this.currentDoorState);
 
-    this.platform.log.info(
-      `[GarageDoor "${this.config.name}"] ${wantsOpen ? 'OPEN' : 'CLOSE'} -> #OUTPUT,${outputId},1,100`,
-    );
-    this.client.setOutputLevel(outputId, 100);
+    this.triggerAction(targetId, wantsOpen ? 'OPEN' : 'CLOSE');
 
     this.clearTravelTimer();
     if (this.config.travelTimeSeconds > 0) {

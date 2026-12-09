@@ -8,6 +8,8 @@ export interface AccessoryOverride {
 }
 export interface GarageDoorConfig {
     name: string;
+    actionType: 'output' | 'button';
+    actionDeviceId?: number;
     openOutputId: number;
     closeOutputId: number;
     stopOutputId?: number;
