@@ -125,6 +125,81 @@
                   "hidden": { "title": "Hide from HomeKit", "type": "boolean", "default": false }
                 }
               }
+            },
+            "garageDoors": {
+              "title": "Garage Doors / Gates (Optional)",
+              "type": "array",
+              "description": "Combine separate Open, Close, Stop outputs and an optional CCI/LED sensor into one HomeKit Garage Door accessory.",
+              "items": {
+                "type": "object",
+                "required": ["name", "openOutputId", "closeOutputId"],
+                "properties": {
+                  "name": {
+                    "title": "Accessory Name",
+                    "type": "string",
+                    "placeholder": "Front Gate"
+                  },
+                  "openOutputId": {
+                    "title": "Open Output Integration ID",
+                    "type": "integer",
+                    "minimum": 1,
+                    "x-schema-form": { "type": "number" }
+                  },
+                  "closeOutputId": {
+                    "title": "Close Output Integration ID",
+                    "type": "integer",
+                    "minimum": 1,
+                    "x-schema-form": { "type": "number" }
+                  },
+                  "stopOutputId": {
+                    "title": "Stop Output Integration ID (Optional)",
+                    "type": "integer",
+                    "minimum": 1,
+                    "x-schema-form": { "type": "number" }
+                  },
+                  "sensorDeviceId": {
+                    "title": "Sensor Device Integration ID (CCI or Keypad LED)",
+                    "type": "integer",
+                    "minimum": 1,
+                    "x-schema-form": { "type": "number" }
+                  },
+                  "sensorComponentNumber": {
+                    "title": "Sensor Component Number (e.g. 95 for LED or 1 for CCI)",
+                    "type": "integer",
+                    "minimum": 1,
+                    "x-schema-form": { "type": "number" }
+                  },
+                  "sensorMode": {
+                    "title": "Sensor Type",
+                    "type": "string",
+                    "default": "led",
+                    "oneOf": [
+                      { "title": "Keypad / Phantom LED (Recommended)", "enum": ["led"] },
+                      { "title": "CCI Input (Press/Release)", "enum": ["cci"] }
+                    ]
+                  },
+                  "closedWhenActive": {
+                    "title": "Sensor Active = Closed",
+                    "type": "boolean",
+                    "default": true,
+                    "description": "Enable if LED ON (or CCI Closed/Press) means the gate/door is CLOSED; disable if it means OPEN."
+                  },
+                  "travelTimeSeconds": {
+                    "title": "Travel Time Fallback (Seconds)",
+                    "type": "integer",
+                    "default": 20,
+                    "minimum": 0,
+                    "maximum": 300,
+                    "x-schema-form": { "type": "number" },
+                    "description": "Fallback time to clear OPENING/CLOSING if no sensor update arrives (0 = wait indefinitely for sensor)."
+                  },
+                  "hideSourceOutputs": {
+                    "title": "Hide Individual Open/Close/Stop Switches from HomeKit",
+                    "type": "boolean",
+                    "default": true
+                  }
+                }
+              }
             }
           }
         }

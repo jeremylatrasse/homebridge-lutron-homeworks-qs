@@ -51,6 +51,40 @@ function normalizeOverrides(value) {
     }
     return result;
 }
+function normalizeGarageDoors(value) {
+    if (!Array.isArray(value)) {
+        return [];
+    }
+    const result = [];
+    for (const item of value) {
+        if (!item || typeof item !== 'object') {
+            continue;
+        }
+        const raw = item;
+        const name = typeof raw.name === 'string' ? raw.name.trim() : '';
+        const openOutputId = parseIntOption(raw.openOutputId, 0, 1, 999999);
+        const closeOutputId = parseIntOption(raw.closeOutputId, 0, 1, 999999);
+        if (!name || openOutputId <= 0 || closeOutputId <= 0) {
+            continue;
+        }
+        const stopOutputId = parseIntOption(raw.stopOutputId, 0, 1, 999999);
+        const sensorDeviceId = parseIntOption(raw.sensorDeviceId, 0, 1, 999999);
+        const sensorComponentNumber = parseIntOption(raw.sensorComponentNumber, 0, 1, 999999);
+        result.push({
+            name,
+            openOutputId,
+            closeOutputId,
+            stopOutputId: stopOutputId > 0 ? stopOutputId : undefined,
+            sensorDeviceId: sensorDeviceId > 0 && sensorComponentNumber > 0 ? sensorDeviceId : undefined,
+            sensorComponentNumber: sensorDeviceId > 0 && sensorComponentNumber > 0 ? sensorComponentNumber : undefined,
+            sensorMode: raw.sensorMode === 'cci' ? 'cci' : 'led',
+            closedWhenActive: raw.closedWhenActive !== false,
+            travelTimeSeconds: parseIntOption(raw.travelTimeSeconds, 20, 0, 300),
+            hideSourceOutputs: raw.hideSourceOutputs !== false,
+        });
+    }
+    return result;
+}
 function formatAreaPrefix(areaName) {
     return areaName
         .replace(/^\d+[\s:.-]+/, '')
@@ -95,6 +129,7 @@ function normalizePlatformConfig(config) {
             includeAreas: normalizeStringList(raw.includeAreas),
             excludeAreas: normalizeStringList(raw.excludeAreas),
             accessoryOverrides: normalizeOverrides(raw.accessoryOverrides),
+            garageDoors: normalizeGarageDoors(raw.garageDoors),
         });
     }
     return { name, processors };
@@ -211,12 +246,23 @@ class HomeWorksQsPlatform {
             for (const ov of proc.accessoryOverrides || []) {
                 overrideMap.set(ov.integrationId, ov);
             }
+            const garageDoors = proc.garageDoors || [];
+            const hiddenGarageOutputIds = new Set();
+            for (const gd of garageDoors) {
+                if (gd.hideSourceOutputs) {
+                    hiddenGarageOutputIds.add(gd.openOutputId);
+                    hiddenGarageOutputIds.add(gd.closeOutputId);
+                    if (gd.stopOutputId !== undefined) {
+                        hiddenGarageOutputIds.add(gd.stopOutputId);
+                    }
+                }
+            }
             const outputsToExpose = proc.exposeOutputs
                 ? db.outputs.filter((o) => {
                     if (seenOutputIds.has(o.integrationId)) {
                         return false;
                     }
-                    if (overrideMap.get(o.integrationId)?.hidden) {
+                    if (overrideMap.get(o.integrationId)?.hidden || hiddenGarageOutputIds.has(o.integrationId)) {
                         return false;
                     }
                     if (!shouldIncludeArea(o.areaPath, includeAreas, excludeAreas)) {
@@ -326,7 +372,24 @@ class HomeWorksQsPlatform {
                     pendingRegistrations.push(acc);
                 }
             }
-            this.log.info(`[${proc.name}] Selected ${outputsToExpose.length} outputs, ${devicesToExpose.length} keypads, ${timeclocksToExpose.length} timeclocks (${totalSelectedCount} HomeKit accessories, mode=${keypadMode}).`);
+            for (const gd of garageDoors) {
+                totalSelectedCount++;
+                const uuid = this.api.hap.uuid.generate(`homeworks-qs:${processorKey}:garage:${gd.openOutputId}:${gd.closeOutputId}`);
+                activeUUIDs.add(uuid);
+                const displayName = (0, platformAccessory_1.sanitizeHomeKitName)(gd.name, 'Garage Door');
+                const existing = this.accessories.find((a) => a.UUID === uuid);
+                if (existing) {
+                    existing.displayName = displayName;
+                    new platformAccessory_1.HomeWorksGarageDoorAccessory(this, existing, client, gd);
+                    this.api.updatePlatformAccessories([existing]);
+                }
+                else {
+                    const acc = new this.api.platformAccessory(displayName, uuid);
+                    new platformAccessory_1.HomeWorksGarageDoorAccessory(this, acc, client, gd);
+                    pendingRegistrations.push(acc);
+                }
+            }
+            this.log.info(`[${proc.name}] Selected ${outputsToExpose.length} outputs, ${devicesToExpose.length} keypads, ${timeclocksToExpose.length} timeclocks, ${garageDoors.length} garage doors (${totalSelectedCount} HomeKit accessories, mode=${keypadMode}).`);
             if (totalSelectedCount > 149) {
                 this.log.warn(`[${proc.name}] ${totalSelectedCount} accessories exceeds HomeKit's 149-accessory per-bridge limit. Disable "Expose Physical Keypads" or split floors using Include/Exclude Areas across separate Child Bridges.`);
             }
@@ -343,6 +406,13 @@ class HomeWorksQsPlatform {
                 }
                 for (const tc of timeclocksToExpose) {
                     client.queryTimeclockMode(tc.integrationId);
+                }
+                for (const gd of garageDoors) {
+                    if (gd.sensorMode === 'led' &&
+                        gd.sensorDeviceId !== undefined &&
+                        gd.sensorComponentNumber !== undefined) {
+                        client.queryLedState(gd.sensorDeviceId, gd.sensorComponentNumber);
+                    }
                 }
             });
             client.start();

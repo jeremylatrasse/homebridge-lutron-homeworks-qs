@@ -1,6 +1,6 @@
 import type { CharacteristicValue, PlatformAccessory, Service } from 'homebridge';
 import { HomeWorksLipClient } from './lipClient';
-import { HomeWorksQsPlatform } from './platform';
+import { GarageDoorConfig, HomeWorksQsPlatform } from './platform';
 import { PLUGIN_VERSION } from './settings';
 import { HomeWorksButton, HomeWorksDevice, HomeWorksOutput, HomeWorksTimeclock } from './xmlParser';
 
@@ -431,5 +431,175 @@ export class HomeWorksTimeclockAccessory {
         this.service.updateCharacteristic(Characteristic.On, mode !== this.suspendIndex);
       }
     });
+  }
+}
+
+/**
+ * Combines separate HomeWorks QS Open, Close, and optional Stop outputs + CCI/LED sensor
+ * into a single HomeKit GarageDoorOpener accessory.
+ * Tapping the tile while the door/gate is OPENING or CLOSING triggers Stop (when configured).
+ */
+export class HomeWorksGarageDoorAccessory {
+  private readonly service: Service;
+  private currentDoorState: number;
+  private targetDoorState: number;
+  private travelTimer?: NodeJS.Timeout;
+
+  constructor(
+    private readonly platform: HomeWorksQsPlatform,
+    private readonly accessory: PlatformAccessory,
+    private readonly client: HomeWorksLipClient,
+    private readonly config: GarageDoorConfig,
+  ) {
+    const { Service, Characteristic } = this.platform;
+    const displayName = sanitizeHomeKitName(config.name, 'Garage Door');
+
+    const infoService = this.accessory.getService(Service.AccessoryInformation)!;
+    infoService
+      .setCharacteristic(Characteristic.Name, displayName)
+      .setCharacteristic(Characteristic.Manufacturer, 'Lutron')
+      .setCharacteristic(Characteristic.Model, 'HomeWorks QS Gate / Garage Door')
+      .setCharacteristic(
+        Characteristic.SerialNumber,
+        `HWQS-GARAGE-${config.openOutputId}-${config.closeOutputId}`,
+      )
+      .setCharacteristic(Characteristic.FirmwareRevision, PLUGIN_VERSION);
+
+    this.service =
+      this.accessory.getService(Service.GarageDoorOpener) ||
+      this.accessory.addService(Service.GarageDoorOpener, displayName);
+    this.service.displayName = displayName;
+    this.service.setCharacteristic(Characteristic.Name, displayName);
+    if (!this.service.testCharacteristic(Characteristic.ConfiguredName)) {
+      this.service.addOptionalCharacteristic(Characteristic.ConfiguredName);
+    }
+    this.service.setCharacteristic(Characteristic.ConfiguredName, displayName);
+
+    const savedClosed = this.accessory.context.isClosed;
+    const initialClosed = typeof savedClosed === 'boolean' ? savedClosed : true;
+    this.currentDoorState = initialClosed
+      ? Characteristic.CurrentDoorState.CLOSED
+      : Characteristic.CurrentDoorState.OPEN;
+    this.targetDoorState = initialClosed
+      ? Characteristic.TargetDoorState.CLOSED
+      : Characteristic.TargetDoorState.OPEN;
+
+    if (
+      config.sensorMode === 'led' &&
+      config.sensorDeviceId !== undefined &&
+      config.sensorComponentNumber !== undefined
+    ) {
+      const initialLed = this.client.ledStates.get(`${config.sensorDeviceId}:${config.sensorComponentNumber}`);
+      if (initialLed !== undefined) {
+        this.applySensorActive(initialLed > 0, false);
+      }
+    }
+
+    this.service
+      .getCharacteristic(Characteristic.CurrentDoorState)
+      .onGet(() => this.currentDoorState);
+
+    this.service
+      .getCharacteristic(Characteristic.TargetDoorState)
+      .onGet(() => this.targetDoorState)
+      .onSet((value: CharacteristicValue) => {
+        this.handleTargetDoorStateSet(Number(value));
+      });
+
+    this.service
+      .getCharacteristic(Characteristic.ObstructionDetected)
+      .onGet(() => false);
+
+    if (config.sensorDeviceId !== undefined && config.sensorComponentNumber !== undefined) {
+      const targetDev = config.sensorDeviceId;
+      const targetComp = config.sensorComponentNumber;
+
+      if (config.sensorMode === 'cci') {
+        this.client.on('buttonPress', (deviceId: number, component: number) => {
+          if (deviceId === targetDev && component === targetComp) {
+            this.applySensorActive(true, true);
+          }
+        });
+        this.client.on('buttonRelease', (deviceId: number, component: number) => {
+          if (deviceId === targetDev && component === targetComp) {
+            this.applySensorActive(false, true);
+          }
+        });
+      } else {
+        this.client.on('ledState', (deviceId: number, component: number, state: number) => {
+          if (deviceId === targetDev && component === targetComp) {
+            this.applySensorActive(state > 0, true);
+          }
+        });
+      }
+    }
+  }
+
+  private clearTravelTimer(): void {
+    if (this.travelTimer) {
+      clearTimeout(this.travelTimer);
+      this.travelTimer = undefined;
+    }
+  }
+
+  private applySensorActive(active: boolean, pushToHomeKit: boolean): void {
+    const { Characteristic } = this.platform;
+    const isClosed = this.config.closedWhenActive ? active : !active;
+    this.clearTravelTimer();
+    this.accessory.context.isClosed = isClosed;
+    this.currentDoorState = isClosed
+      ? Characteristic.CurrentDoorState.CLOSED
+      : Characteristic.CurrentDoorState.OPEN;
+    this.targetDoorState = isClosed
+      ? Characteristic.TargetDoorState.CLOSED
+      : Characteristic.TargetDoorState.OPEN;
+
+    if (pushToHomeKit) {
+      this.service.updateCharacteristic(Characteristic.CurrentDoorState, this.currentDoorState);
+      this.service.updateCharacteristic(Characteristic.TargetDoorState, this.targetDoorState);
+    }
+  }
+
+  private handleTargetDoorStateSet(target: number): void {
+    const { Characteristic } = this.platform;
+    const isMoving =
+      this.currentDoorState === Characteristic.CurrentDoorState.OPENING ||
+      this.currentDoorState === Characteristic.CurrentDoorState.CLOSING;
+
+    if (isMoving && this.config.stopOutputId !== undefined) {
+      this.clearTravelTimer();
+      this.targetDoorState = target;
+      this.currentDoorState = Characteristic.CurrentDoorState.STOPPED;
+      this.client.setOutputLevel(this.config.stopOutputId, 100);
+      this.service.updateCharacteristic(Characteristic.CurrentDoorState, this.currentDoorState);
+      return;
+    }
+
+    const wantsOpen = target === Characteristic.TargetDoorState.OPEN;
+    this.targetDoorState = wantsOpen
+      ? Characteristic.TargetDoorState.OPEN
+      : Characteristic.TargetDoorState.CLOSED;
+    this.currentDoorState = wantsOpen
+      ? Characteristic.CurrentDoorState.OPENING
+      : Characteristic.CurrentDoorState.CLOSING;
+    this.service.updateCharacteristic(Characteristic.CurrentDoorState, this.currentDoorState);
+
+    this.client.setOutputLevel(
+      wantsOpen ? this.config.openOutputId : this.config.closeOutputId,
+      100,
+    );
+
+    this.clearTravelTimer();
+    if (this.config.travelTimeSeconds > 0) {
+      this.travelTimer = setTimeout(() => {
+        this.travelTimer = undefined;
+        this.accessory.context.isClosed = !wantsOpen;
+        this.currentDoorState = wantsOpen
+          ? Characteristic.CurrentDoorState.OPEN
+          : Characteristic.CurrentDoorState.CLOSED;
+        this.service.updateCharacteristic(Characteristic.CurrentDoorState, this.currentDoorState);
+      }, this.config.travelTimeSeconds * 1000);
+      this.travelTimer.unref();
+    }
   }
 }

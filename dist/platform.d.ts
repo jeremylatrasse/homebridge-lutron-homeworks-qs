@@ -6,6 +6,18 @@ export interface AccessoryOverride {
     customName?: string;
     hidden?: boolean;
 }
+export interface GarageDoorConfig {
+    name: string;
+    openOutputId: number;
+    closeOutputId: number;
+    stopOutputId?: number;
+    sensorDeviceId?: number;
+    sensorComponentNumber?: number;
+    sensorMode: 'led' | 'cci';
+    closedWhenActive: boolean;
+    travelTimeSeconds: number;
+    hideSourceOutputs: boolean;
+}
 export interface HomeWorksProcessorConfig {
     name: string;
     host: string;
@@ -23,6 +35,7 @@ export interface HomeWorksProcessorConfig {
     includeAreas?: string[];
     excludeAreas?: string[];
     accessoryOverrides?: AccessoryOverride[];
+    garageDoors?: GarageDoorConfig[];
 }
 export interface NormalizedHomeWorksPlatformConfig {
     name: string;

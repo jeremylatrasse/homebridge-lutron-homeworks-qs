@@ -1,6 +1,6 @@
 import type { PlatformAccessory } from 'homebridge';
 import { HomeWorksLipClient } from './lipClient';
-import { HomeWorksQsPlatform } from './platform';
+import { GarageDoorConfig, HomeWorksQsPlatform } from './platform';
 import { HomeWorksButton, HomeWorksDevice, HomeWorksOutput, HomeWorksTimeclock } from './xmlParser';
 export declare function sanitizeHomeKitName(rawName: string | undefined, fallback?: string): string;
 /**
@@ -60,4 +60,23 @@ export declare class HomeWorksTimeclockAccessory {
     private readonly normalIndex;
     private readonly suspendIndex;
     constructor(platform: HomeWorksQsPlatform, accessory: PlatformAccessory, client: HomeWorksLipClient, timeclock: HomeWorksTimeclock);
+}
+/**
+ * Combines separate HomeWorks QS Open, Close, and optional Stop outputs + CCI/LED sensor
+ * into a single HomeKit GarageDoorOpener accessory.
+ * Tapping the tile while the door/gate is OPENING or CLOSING triggers Stop (when configured).
+ */
+export declare class HomeWorksGarageDoorAccessory {
+    private readonly platform;
+    private readonly accessory;
+    private readonly client;
+    private readonly config;
+    private readonly service;
+    private currentDoorState;
+    private targetDoorState;
+    private travelTimer?;
+    constructor(platform: HomeWorksQsPlatform, accessory: PlatformAccessory, client: HomeWorksLipClient, config: GarageDoorConfig);
+    private clearTravelTimer;
+    private applySensorActive;
+    private handleTargetDoorStateSet;
 }
