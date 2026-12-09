@@ -156,7 +156,16 @@
             '<label class="form-check-label"><input type="checkbox" class="form-check-input me-1" data-f="exposePhysicalKeypads" /> Expose Physical Keypads</label>' +
             '<label class="form-check-label"><input type="checkbox" class="form-check-input me-1" data-f="exposeTimeclocks" /> Expose Timeclocks / Schedules</label>' +
             '<label class="form-check-label"><input type="checkbox" class="form-check-input me-1" data-f="prefixAreaName" /> Prefix Room/Area Name</label>' +
-          '</div>';
+          '</div>' +
+          '<hr class="my-3" />' +
+          '<div class="d-flex align-items-center justify-content-between mb-2">' +
+            '<div>' +
+              '<strong style="font-size: 0.85rem;">Garage Doors / Gates (Optional)</strong>' +
+              '<div class="hw-help">Combine Open, Close, Stop outputs &amp; CCI/LED sensor into one HomeKit Garage Door.</div>' +
+            '</div>' +
+            '<button type="button" class="btn btn-outline-primary btn-sm" data-action="add-gd">+ Add Gate / Garage Door</button>' +
+          '</div>' +
+          '<div class="hw-gd-list d-flex flex-direction-column flex-column gap-2"></div>';
 
         const bind = (sel, prop, transform) => {
           const el = body.querySelector(sel);
@@ -193,6 +202,97 @@
         bind('[data-f="exposePhysicalKeypads"]', 'exposePhysicalKeypads');
         bind('[data-f="exposeTimeclocks"]', 'exposeTimeclocks');
         bind('[data-f="prefixAreaName"]', 'prefixAreaName');
+
+        const gdListEl = body.querySelector('.hw-gd-list');
+        const renderGarageDoors = () => {
+          const doors = Array.isArray(proc.garageDoors) ? proc.garageDoors : [];
+          gdListEl.innerHTML = '';
+          doors.forEach((gd, gdIdx) => {
+            const gdRow = document.createElement('div');
+            gdRow.className = 'p-2 rounded border';
+            gdRow.style.borderColor = 'rgba(128, 128, 128, 0.25)';
+            gdRow.style.background = 'rgba(128, 128, 128, 0.03)';
+            gdRow.innerHTML =
+              '<div class="row g-2 align-items-end mb-2">' +
+                '<div class="col-md-3"><label class="hw-label">Name</label><input type="text" class="form-control form-control-sm" data-gd="name" placeholder="Camelia Gate" /></div>' +
+                '<div class="col-md-2"><label class="hw-label">Open ID</label><input type="number" min="1" class="form-control form-control-sm" data-gd="openOutputId" placeholder="198" /></div>' +
+                '<div class="col-md-2"><label class="hw-label">Close ID</label><input type="number" min="1" class="form-control form-control-sm" data-gd="closeOutputId" placeholder="199" /></div>' +
+                '<div class="col-md-2"><label class="hw-label">Stop ID</label><input type="number" min="1" class="form-control form-control-sm" data-gd="stopOutputId" placeholder="200" /></div>' +
+                '<div class="col-md-2"><label class="hw-label">Travel (s)</label><input type="number" min="0" max="300" class="form-control form-control-sm" data-gd="travelTimeSeconds" /></div>' +
+                '<div class="col-md-1 text-end"><button type="button" class="btn btn-outline-danger btn-sm" data-gd-del="1">✕</button></div>' +
+              '</div>' +
+              '<div class="row g-2 align-items-end">' +
+                '<div class="col-md-2"><label class="hw-label">Sensor Dev ID</label><input type="number" min="1" class="form-control form-control-sm" data-gd="sensorDeviceId" placeholder="226" /></div>' +
+                '<div class="col-md-2"><label class="hw-label">Sensor Comp #</label><input type="number" min="1" class="form-control form-control-sm" data-gd="sensorComponentNumber" placeholder="95" /></div>' +
+                '<div class="col-md-3"><label class="hw-label">Sensor Type</label><select class="form-select form-select-sm" data-gd="sensorMode"><option value="led">Keypad / Phantom LED</option><option value="cci">CCI Input (Press/Release)</option></select></div>' +
+                '<div class="col-md-5 d-flex flex-wrap gap-3 pb-1">' +
+                  '<label class="form-check-label"><input type="checkbox" class="form-check-input me-1" data-gd="closedWhenActive" /> Active = Closed</label>' +
+                  '<label class="form-check-label"><input type="checkbox" class="form-check-input me-1" data-gd="hideSourceOutputs" /> Hide Source Switches</label>' +
+                '</div>' +
+              '</div>';
+
+            const bindGd = (sel, prop, isNum) => {
+              const el = gdRow.querySelector(sel);
+              if (el.type === 'checkbox') {
+                el.checked = gd[prop] !== false;
+                el.addEventListener('change', () => { gd[prop] = el.checked; validateAndSync(); });
+              } else if (el.tagName === 'SELECT') {
+                el.value = gd[prop] === 'cci' ? 'cci' : 'led';
+                el.addEventListener('change', () => { gd[prop] = el.value; validateAndSync(); });
+              } else {
+                el.value = gd[prop] ?? '';
+                el.addEventListener('input', () => {
+                  if (isNum) {
+                    const n = Number(el.value);
+                    gd[prop] = el.value.trim() === '' || !Number.isFinite(n) ? undefined : n;
+                  } else {
+                    gd[prop] = el.value;
+                  }
+                  validateAndSync();
+                });
+              }
+            };
+
+            bindGd('[data-gd="name"]', 'name', false);
+            bindGd('[data-gd="openOutputId"]', 'openOutputId', true);
+            bindGd('[data-gd="closeOutputId"]', 'closeOutputId', true);
+            bindGd('[data-gd="stopOutputId"]', 'stopOutputId', true);
+            bindGd('[data-gd="travelTimeSeconds"]', 'travelTimeSeconds', true);
+            bindGd('[data-gd="sensorDeviceId"]', 'sensorDeviceId', true);
+            bindGd('[data-gd="sensorComponentNumber"]', 'sensorComponentNumber', true);
+            bindGd('[data-gd="sensorMode"]', 'sensorMode', false);
+            bindGd('[data-gd="closedWhenActive"]', 'closedWhenActive', false);
+            bindGd('[data-gd="hideSourceOutputs"]', 'hideSourceOutputs', false);
+
+            gdRow.querySelector('[data-gd-del]').addEventListener('click', () => {
+              proc.garageDoors.splice(gdIdx, 1);
+              renderGarageDoors();
+              validateAndSync();
+            });
+
+            gdListEl.appendChild(gdRow);
+          });
+        };
+
+        body.querySelector('[data-action="add-gd"]').addEventListener('click', () => {
+          if (!Array.isArray(proc.garageDoors)) proc.garageDoors = [];
+          proc.garageDoors.push({
+            name: '',
+            openOutputId: undefined,
+            closeOutputId: undefined,
+            stopOutputId: undefined,
+            sensorDeviceId: undefined,
+            sensorComponentNumber: undefined,
+            sensorMode: 'led',
+            closedWhenActive: true,
+            travelTimeSeconds: 0,
+            hideSourceOutputs: true,
+          });
+          renderGarageDoors();
+          validateAndSync();
+        });
+
+        renderGarageDoors();
 
         card.appendChild(body);
       }
