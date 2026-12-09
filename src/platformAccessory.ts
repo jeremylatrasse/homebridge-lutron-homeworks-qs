@@ -533,6 +533,10 @@ export class HomeWorksGarageDoorAccessory {
         });
       }
     }
+
+    this.platform.log.info(
+      `[GarageDoor "${displayName}"] Ready (open=${config.openOutputId}, close=${config.closeOutputId}, stop=${config.stopOutputId ?? 'none'}, sensor=${config.sensorDeviceId ?? 'none'}:${config.sensorComponentNumber ?? 'none'} [${config.sensorMode}], closedWhenActive=${config.closedWhenActive}, travel=${config.travelTimeSeconds}s)`,
+    );
   }
 
   private clearTravelTimer(): void {
@@ -555,6 +559,9 @@ export class HomeWorksGarageDoorAccessory {
       : Characteristic.TargetDoorState.OPEN;
 
     if (pushToHomeKit) {
+      this.platform.log.info(
+        `[GarageDoor "${this.config.name}"] Sensor active=${active} -> ${isClosed ? 'CLOSED' : 'OPEN'}`,
+      );
       this.service.updateCharacteristic(Characteristic.CurrentDoorState, this.currentDoorState);
       this.service.updateCharacteristic(Characteristic.TargetDoorState, this.targetDoorState);
     }
@@ -570,12 +577,16 @@ export class HomeWorksGarageDoorAccessory {
       this.clearTravelTimer();
       this.targetDoorState = target;
       this.currentDoorState = Characteristic.CurrentDoorState.STOPPED;
+      this.platform.log.info(
+        `[GarageDoor "${this.config.name}"] Tap while moving -> STOP (#OUTPUT,${this.config.stopOutputId},1,100)`,
+      );
       this.client.setOutputLevel(this.config.stopOutputId, 100);
       this.service.updateCharacteristic(Characteristic.CurrentDoorState, this.currentDoorState);
       return;
     }
 
     const wantsOpen = target === Characteristic.TargetDoorState.OPEN;
+    const outputId = wantsOpen ? this.config.openOutputId : this.config.closeOutputId;
     this.targetDoorState = wantsOpen
       ? Characteristic.TargetDoorState.OPEN
       : Characteristic.TargetDoorState.CLOSED;
@@ -584,10 +595,10 @@ export class HomeWorksGarageDoorAccessory {
       : Characteristic.CurrentDoorState.CLOSING;
     this.service.updateCharacteristic(Characteristic.CurrentDoorState, this.currentDoorState);
 
-    this.client.setOutputLevel(
-      wantsOpen ? this.config.openOutputId : this.config.closeOutputId,
-      100,
+    this.platform.log.info(
+      `[GarageDoor "${this.config.name}"] ${wantsOpen ? 'OPEN' : 'CLOSE'} -> #OUTPUT,${outputId},1,100`,
     );
+    this.client.setOutputLevel(outputId, 100);
 
     this.clearTravelTimer();
     if (this.config.travelTimeSeconds > 0) {
