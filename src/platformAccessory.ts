@@ -453,6 +453,7 @@ export class HomeWorksGarageDoorAccessory {
   private currentDoorState: number;
   private targetDoorState: number;
   private travelTimer?: NodeJS.Timeout;
+  private lastCommandAt = 0;
 
   constructor(
     private readonly platform: HomeWorksQsPlatform,
@@ -592,6 +593,15 @@ export class HomeWorksGarageDoorAccessory {
 
   private handleTargetDoorStateSet(target: number): void {
     const { Characteristic } = this.platform;
+    const now = Date.now();
+    if (now - this.lastCommandAt < 1000) {
+      this.platform.log.debug(
+        `[GarageDoor "${this.config.name}"] Ignoring duplicate TargetDoorState=${target} within 1s`,
+      );
+      return;
+    }
+    this.lastCommandAt = now;
+
     const isMoving =
       this.currentDoorState === Characteristic.CurrentDoorState.OPENING ||
       this.currentDoorState === Characteristic.CurrentDoorState.CLOSING;

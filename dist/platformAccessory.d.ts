@@ -75,6 +75,7 @@ export declare class HomeWorksGarageDoorAccessory {
     private currentDoorState;
     private targetDoorState;
     private travelTimer?;
+    private lastCommandAt;
     constructor(platform: HomeWorksQsPlatform, accessory: PlatformAccessory, client: HomeWorksLipClient, config: GarageDoorConfig);
     private clearTravelTimer;
     private applySensorActive;
