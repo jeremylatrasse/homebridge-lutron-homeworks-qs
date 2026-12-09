@@ -2,6 +2,11 @@
 
 All notable changes to `homebridge-lutron-homeworks-qs` are documented in this file.
 
+## [0.0.3] - 2026-12-09
+
+- **Fix 149-Accessory Limit on Upgrades & Area Filtering:** Unregister stale cached accessories (such as `0.0.1` individual Phantom buttons or excluded areas) **before** registering new accessories so freed bridge slots are immediately available.
+- **Clearer Keypad Names & Accessory Count Logging:** Include `areaName` on grouped keypads (so multiple `CSD 001` keypads are distinguishable), log exact selected counts (`outputs`, `keypads`, total accessories), and warn clearly if the selection exceeds 149 accessories.
+
 ## [0.0.2] - 2026-12-09
 
 - **Grouped Keypads (`keypadAccessoryMode: "grouped"`):** Defaulted Phantom & physical keypads to 1 HomeKit accessory per keypad (containing Switch services for each button with `ConfiguredName` and live LED sync), reducing 76 Phantom buttons to 9 accessories so the entire system fits under the 149-accessory bridge limit.

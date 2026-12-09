@@ -185,6 +185,7 @@ export class HomeWorksQsPlatform implements DynamicPlatformPlugin {
     const activeUUIDs = new Set<string>();
     const seenOutputIds = new Set<number>();
     const seenDeviceIds = new Set<number>();
+    const pendingRegistrations: PlatformAccessory[] = [];
 
     for (const [idx, proc] of processors.entries()) {
       if (!proc.host) {
@@ -259,8 +260,10 @@ export class HomeWorksQsPlatform implements DynamicPlatformPlugin {
 
       const processorKey = proc.host.toLowerCase();
       const keypadMode = proc.keypadAccessoryMode === 'individual' ? 'individual' : 'grouped';
+      let totalSelectedCount = 0;
 
       for (const output of outputsToExpose) {
+        totalSelectedCount++;
         const uuid = this.api.hap.uuid.generate(`homeworks-qs:${processorKey}:output:${output.integrationId}`);
         activeUUIDs.add(uuid);
         const displayName = sanitizeHomeKitName(output.name, `Output ${output.integrationId}`);
@@ -272,21 +275,22 @@ export class HomeWorksQsPlatform implements DynamicPlatformPlugin {
         } else {
           const acc = new this.api.platformAccessory(displayName, uuid);
           new HomeWorksOutputAccessory(this, acc, client, output);
-          this.api.registerPlatformAccessories(PLUGIN_NAME, this.registeredPlatformName, [acc]);
-          this.accessories.push(acc);
+          pendingRegistrations.push(acc);
         }
       }
 
       for (const device of devicesToExpose) {
         if (keypadMode === 'grouped') {
+          totalSelectedCount++;
           const uuid = this.api.hap.uuid.generate(
             `homeworks-qs:${processorKey}:device:${device.integrationId}:grouped`,
           );
           activeUUIDs.add(uuid);
-          const displayName = sanitizeHomeKitName(
-            device.areaName && device.isPhantom ? `${device.areaName} ${device.name}` : device.name,
-            `Keypad ${device.integrationId}`,
-          );
+          const rawName =
+            device.areaName && !device.name.toLowerCase().startsWith(device.areaName.toLowerCase())
+              ? `${device.areaName} ${device.name}`
+              : device.name;
+          const displayName = sanitizeHomeKitName(rawName, `Keypad ${device.integrationId}`);
           const existing = this.accessories.find((a) => a.UUID === uuid);
           if (existing) {
             existing.displayName = displayName;
@@ -295,11 +299,11 @@ export class HomeWorksQsPlatform implements DynamicPlatformPlugin {
           } else {
             const acc = new this.api.platformAccessory(displayName, uuid);
             new HomeWorksKeypadGroupedAccessory(this, acc, client, device);
-            this.api.registerPlatformAccessories(PLUGIN_NAME, this.registeredPlatformName, [acc]);
-            this.accessories.push(acc);
+            pendingRegistrations.push(acc);
           }
         } else {
           for (const button of device.buttons) {
+            totalSelectedCount++;
             const uuid = this.api.hap.uuid.generate(
               `homeworks-qs:${processorKey}:device:${device.integrationId}:btn:${button.componentNumber}`,
             );
@@ -316,11 +320,19 @@ export class HomeWorksQsPlatform implements DynamicPlatformPlugin {
             } else {
               const acc = new this.api.platformAccessory(displayName, uuid);
               new HomeWorksButtonAccessory(this, acc, client, device, button);
-              this.api.registerPlatformAccessories(PLUGIN_NAME, this.registeredPlatformName, [acc]);
-              this.accessories.push(acc);
+              pendingRegistrations.push(acc);
             }
           }
         }
+      }
+
+      this.log.info(
+        `[${proc.name}] Selected ${outputsToExpose.length} outputs and ${devicesToExpose.length} keypads (${totalSelectedCount} HomeKit accessories, mode=${keypadMode}).`,
+      );
+      if (totalSelectedCount > 149) {
+        this.log.warn(
+          `[${proc.name}] ${totalSelectedCount} accessories exceeds HomeKit's 149-accessory per-bridge limit. Disable "Expose Physical Keypads" or split floors using Include/Exclude Areas across separate Child Bridges.`,
+        );
       }
 
       client.on('ready', () => {
@@ -339,10 +351,22 @@ export class HomeWorksQsPlatform implements DynamicPlatformPlugin {
       client.start();
     }
 
-    const stale = this.accessories.filter((acc) => !activeUUIDs.has(acc.UUID));
-    if (stale.length > 0 && activeUUIDs.size > 0) {
-      this.log.info(`Cleaning up ${stale.length} stale HomeWorks QS accessory/accessories from cache.`);
-      this.api.unregisterPlatformAccessories(PLUGIN_NAME, this.registeredPlatformName, stale);
+    // Unregister stale cached accessories BEFORE registering new ones so freed slots (e.g., 0.0.1 -> 0.0.2 or excluded areas) are available immediately.
+    const staleForCleanup = this.accessories.filter((acc) => !activeUUIDs.has(acc.UUID));
+    if (staleForCleanup.length > 0 && activeUUIDs.size > 0) {
+      this.log.info(`Cleaning up ${staleForCleanup.length} stale HomeWorks QS accessory/accessories from cache.`);
+      this.api.unregisterPlatformAccessories(PLUGIN_NAME, this.registeredPlatformName, staleForCleanup);
+      for (const removed of staleForCleanup) {
+        const idxInCache = this.accessories.indexOf(removed);
+        if (idxInCache !== -1) {
+          this.accessories.splice(idxInCache, 1);
+        }
+      }
+    }
+
+    if (pendingRegistrations.length > 0) {
+      this.api.registerPlatformAccessories(PLUGIN_NAME, this.registeredPlatformName, pendingRegistrations);
+      this.accessories.push(...pendingRegistrations);
     }
   }
 }
