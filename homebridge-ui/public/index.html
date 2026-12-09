@@ -155,6 +155,7 @@
             '<label class="form-check-label"><input type="checkbox" class="form-check-input me-1" data-f="exposePhantomButtons" /> Expose Phantom Buttons</label>' +
             '<label class="form-check-label"><input type="checkbox" class="form-check-input me-1" data-f="exposePhysicalKeypads" /> Expose Physical Keypads</label>' +
             '<label class="form-check-label"><input type="checkbox" class="form-check-input me-1" data-f="exposeTimeclocks" /> Expose Timeclocks / Schedules</label>' +
+            '<label class="form-check-label"><input type="checkbox" class="form-check-input me-1" data-f="prefixAreaName" /> Prefix Room/Area Name</label>' +
           '</div>';
 
         const bind = (sel, prop, transform) => {
@@ -191,6 +192,7 @@
         bind('[data-f="exposePhantomButtons"]', 'exposePhantomButtons');
         bind('[data-f="exposePhysicalKeypads"]', 'exposePhysicalKeypads');
         bind('[data-f="exposeTimeclocks"]', 'exposeTimeclocks');
+        bind('[data-f="prefixAreaName"]', 'prefixAreaName');
 
         card.appendChild(body);
       }
@@ -226,6 +228,7 @@
         exposePhantomButtons: true,
         exposePhysicalKeypads: false,
         exposeTimeclocks: true,
+        prefixAreaName: true,
       };
       platformConfig.processors.push(proc);
       expanded.add(keyFor(proc));

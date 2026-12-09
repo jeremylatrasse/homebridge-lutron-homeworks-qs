@@ -89,6 +89,12 @@
               "type": "boolean",
               "default": true
             },
+            "prefixAreaName": {
+              "title": "Include Room/Area Name in Accessory Names (Recommended)",
+              "type": "boolean",
+              "default": true,
+              "description": "Automatically prefixes the cleaned Lutron room name (e.g. 'Master Bath Exhaust Fan' instead of 'Exhaust Fan')."
+            },
             "keypadAccessoryMode": {
               "title": "Keypad Accessory Mode",
               "type": "string",
@@ -107,6 +113,18 @@
               "title": "Exclude Areas (Optional)",
               "type": "array",
               "items": { "type": "string" }
+            },
+            "accessoryOverrides": {
+              "title": "Custom Output Name Overrides / Hide Accessories (Optional)",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "integrationId": { "title": "Integration ID", "type": "integer", "required": true },
+                  "customName": { "title": "Custom HomeKit Name", "type": "string" },
+                  "hidden": { "title": "Hide from HomeKit", "type": "boolean", "default": false }
+                }
+              }
             }
           }
         }

@@ -7,6 +7,8 @@ import {
   validateHomeWorksHost,
 } from './dist/lipClient.js';
 import {
+  buildOutputDisplayName,
+  formatAreaPrefix,
   HomeWorksQsPlatform,
   normalizePlatformConfig,
   shouldIncludeArea,
@@ -123,7 +125,39 @@ assert.strictEqual(shouldIncludeArea('Floor 001 / Phantoms', ['Phantoms'], []), 
 assert.strictEqual(shouldIncludeArea('Floor 001 / Garage', ['Phantoms'], []), false);
 assert.strictEqual(shouldIncludeArea('Floor 001 / Guest', [], ['Guest']), false);
 assert.strictEqual(sanitizeHomeKitName('Kitchen + Bar (Main)'), 'Kitchen and Bar Main');
-console.log('  ✓ Area filtering & HomeKit name sanitization');
+assert.strictEqual(formatAreaPrefix('303 Master Bath'), 'Master Bath');
+assert.strictEqual(
+  buildOutputDisplayName(
+    {
+      integrationId: 132,
+      name: 'Exhaust Fan',
+      outputType: 'NON_DIM_MLV',
+      category: 'switch',
+      areaName: '303 Master Bath',
+      areaPath: 'Floor 001 / 2: Upper floor / 303 Master Bath',
+      areaIntegrationId: 303,
+    },
+    true,
+  ),
+  'Master Bath Exhaust Fan',
+);
+assert.strictEqual(
+  buildOutputDisplayName(
+    {
+      integrationId: 132,
+      name: 'Exhaust Fan',
+      outputType: 'NON_DIM_MLV',
+      category: 'switch',
+      areaName: '303 Master Bath',
+      areaPath: 'Floor 001 / 2: Upper floor / 303 Master Bath',
+      areaIntegrationId: 303,
+    },
+    true,
+    { integrationId: 132, customName: 'Primary Bath Fan' },
+  ),
+  'Primary Bath Fan',
+);
+console.log('  ✓ Area filtering, room prefixing & HomeKit name sanitization');
 
 // 4. Mock LIP Telnet server test
 const rxCommands = [];

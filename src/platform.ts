@@ -30,6 +30,12 @@ import { HomeWorksDevice, HomeWorksOutput, HomeWorksTimeclock, ParsedHomeWorksDa
 
 export type KeypadAccessoryMode = 'grouped' | 'individual';
 
+export interface AccessoryOverride {
+  integrationId: number;
+  customName?: string;
+  hidden?: boolean;
+}
+
 export interface HomeWorksProcessorConfig {
   name: string;
   host: string;
@@ -42,9 +48,11 @@ export interface HomeWorksProcessorConfig {
   exposePhantomButtons?: boolean;
   exposePhysicalKeypads?: boolean;
   exposeTimeclocks?: boolean;
+  prefixAreaName?: boolean;
   keypadAccessoryMode?: KeypadAccessoryMode;
   includeAreas?: string[];
   excludeAreas?: string[];
+  accessoryOverrides?: AccessoryOverride[];
 }
 
 export interface NormalizedHomeWorksPlatformConfig {
@@ -75,6 +83,52 @@ function normalizeStringList(value: unknown): string[] {
   return [];
 }
 
+function normalizeOverrides(value: unknown): AccessoryOverride[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const result: AccessoryOverride[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== 'object') {
+      continue;
+    }
+    const raw = item as Partial<AccessoryOverride>;
+    const id = parseIntOption(raw.integrationId, 0, 1, 999999);
+    if (id <= 0) {
+      continue;
+    }
+    result.push({
+      integrationId: id,
+      customName: typeof raw.customName === 'string' && raw.customName.trim() ? raw.customName.trim() : undefined,
+      hidden: raw.hidden === true,
+    });
+  }
+  return result;
+}
+
+export function formatAreaPrefix(areaName: string): string {
+  return areaName
+    .replace(/^\d+[\s:.-]+/, '')
+    .trim();
+}
+
+export function buildOutputDisplayName(
+  output: HomeWorksOutput,
+  prefixAreaName: boolean,
+  override?: AccessoryOverride,
+): string {
+  if (override?.customName) {
+    return sanitizeHomeKitName(override.customName, `Output ${output.integrationId}`);
+  }
+  if (prefixAreaName) {
+    const cleanArea = formatAreaPrefix(output.areaName);
+    if (cleanArea && !output.name.toLowerCase().includes(cleanArea.toLowerCase())) {
+      return sanitizeHomeKitName(`${cleanArea} ${output.name}`, `Output ${output.integrationId}`);
+    }
+  }
+  return sanitizeHomeKitName(output.name, `Output ${output.integrationId}`);
+}
+
 export function normalizePlatformConfig(config: PlatformConfig | undefined): NormalizedHomeWorksPlatformConfig {
   const safe = config && typeof config === 'object' ? config : ({ platform: PLATFORM_NAME } as PlatformConfig);
   const name =
@@ -100,9 +154,11 @@ export function normalizePlatformConfig(config: PlatformConfig | undefined): Nor
       exposePhantomButtons: raw.exposePhantomButtons !== false,
       exposePhysicalKeypads: raw.exposePhysicalKeypads === true,
       exposeTimeclocks: raw.exposeTimeclocks !== false,
+      prefixAreaName: raw.prefixAreaName !== false,
       keypadAccessoryMode: raw.keypadAccessoryMode === 'individual' ? 'individual' : 'grouped',
       includeAreas: normalizeStringList(raw.includeAreas),
       excludeAreas: normalizeStringList(raw.excludeAreas),
+      accessoryOverrides: normalizeOverrides(raw.accessoryOverrides),
     });
   }
 
@@ -243,10 +299,17 @@ export class HomeWorksQsPlatform implements DynamicPlatformPlugin {
 
       const includeAreas = proc.includeAreas || [];
       const excludeAreas = proc.excludeAreas || [];
+      const overrideMap = new Map<number, AccessoryOverride>();
+      for (const ov of proc.accessoryOverrides || []) {
+        overrideMap.set(ov.integrationId, ov);
+      }
 
       const outputsToExpose: HomeWorksOutput[] = proc.exposeOutputs
         ? db.outputs.filter((o) => {
             if (seenOutputIds.has(o.integrationId)) {
+              return false;
+            }
+            if (overrideMap.get(o.integrationId)?.hidden) {
               return false;
             }
             if (!shouldIncludeArea(o.areaPath, includeAreas, excludeAreas)) {
@@ -285,11 +348,13 @@ export class HomeWorksQsPlatform implements DynamicPlatformPlugin {
       const keypadMode = proc.keypadAccessoryMode === 'individual' ? 'individual' : 'grouped';
       let totalSelectedCount = 0;
 
+      const prefixAreaName = proc.prefixAreaName !== false;
+
       for (const output of outputsToExpose) {
         totalSelectedCount++;
         const uuid = this.api.hap.uuid.generate(`homeworks-qs:${processorKey}:output:${output.integrationId}`);
         activeUUIDs.add(uuid);
-        const displayName = sanitizeHomeKitName(output.name, `Output ${output.integrationId}`);
+        const displayName = buildOutputDisplayName(output, prefixAreaName, overrideMap.get(output.integrationId));
         const existing = this.accessories.find((a) => a.UUID === uuid);
         if (existing) {
           existing.displayName = displayName;

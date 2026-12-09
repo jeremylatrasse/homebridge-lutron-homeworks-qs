@@ -1,5 +1,11 @@
 import type { API, Characteristic, DynamicPlatformPlugin, Logger, PlatformAccessory, PlatformConfig, Service } from 'homebridge';
+import { HomeWorksOutput } from './xmlParser';
 export type KeypadAccessoryMode = 'grouped' | 'individual';
+export interface AccessoryOverride {
+    integrationId: number;
+    customName?: string;
+    hidden?: boolean;
+}
 export interface HomeWorksProcessorConfig {
     name: string;
     host: string;
@@ -12,14 +18,18 @@ export interface HomeWorksProcessorConfig {
     exposePhantomButtons?: boolean;
     exposePhysicalKeypads?: boolean;
     exposeTimeclocks?: boolean;
+    prefixAreaName?: boolean;
     keypadAccessoryMode?: KeypadAccessoryMode;
     includeAreas?: string[];
     excludeAreas?: string[];
+    accessoryOverrides?: AccessoryOverride[];
 }
 export interface NormalizedHomeWorksPlatformConfig {
     name: string;
     processors: HomeWorksProcessorConfig[];
 }
+export declare function formatAreaPrefix(areaName: string): string;
+export declare function buildOutputDisplayName(output: HomeWorksOutput, prefixAreaName: boolean, override?: AccessoryOverride): string;
 export declare function normalizePlatformConfig(config: PlatformConfig | undefined): NormalizedHomeWorksPlatformConfig;
 export declare function shouldIncludeArea(areaPath: string, includeAreas: string[], excludeAreas: string[]): boolean;
 export declare class HomeWorksQsPlatform implements DynamicPlatformPlugin {

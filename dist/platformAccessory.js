@@ -33,7 +33,7 @@ class HomeWorksOutputAccessory {
         this.client = client;
         this.output = output;
         const { Service, Characteristic } = this.platform;
-        const displayName = sanitizeHomeKitName(output.name, `Output ${output.integrationId}`);
+        const displayName = sanitizeHomeKitName(this.accessory.displayName || output.name, `Output ${output.integrationId}`);
         this.targetLevel = this.client.outputLevels.get(output.integrationId) ?? 0;
         const infoService = this.accessory.getService(Service.AccessoryInformation);
         infoService

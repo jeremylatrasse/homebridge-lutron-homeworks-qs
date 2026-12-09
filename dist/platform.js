@@ -1,6 +1,8 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.HomeWorksQsPlatform = void 0;
+exports.formatAreaPrefix = formatAreaPrefix;
+exports.buildOutputDisplayName = buildOutputDisplayName;
 exports.normalizePlatformConfig = normalizePlatformConfig;
 exports.shouldIncludeArea = shouldIncludeArea;
 const lipClient_1 = require("./lipClient");
@@ -27,6 +29,45 @@ function normalizeStringList(value) {
     }
     return [];
 }
+function normalizeOverrides(value) {
+    if (!Array.isArray(value)) {
+        return [];
+    }
+    const result = [];
+    for (const item of value) {
+        if (!item || typeof item !== 'object') {
+            continue;
+        }
+        const raw = item;
+        const id = parseIntOption(raw.integrationId, 0, 1, 999999);
+        if (id <= 0) {
+            continue;
+        }
+        result.push({
+            integrationId: id,
+            customName: typeof raw.customName === 'string' && raw.customName.trim() ? raw.customName.trim() : undefined,
+            hidden: raw.hidden === true,
+        });
+    }
+    return result;
+}
+function formatAreaPrefix(areaName) {
+    return areaName
+        .replace(/^\d+[\s:.-]+/, '')
+        .trim();
+}
+function buildOutputDisplayName(output, prefixAreaName, override) {
+    if (override?.customName) {
+        return (0, platformAccessory_1.sanitizeHomeKitName)(override.customName, `Output ${output.integrationId}`);
+    }
+    if (prefixAreaName) {
+        const cleanArea = formatAreaPrefix(output.areaName);
+        if (cleanArea && !output.name.toLowerCase().includes(cleanArea.toLowerCase())) {
+            return (0, platformAccessory_1.sanitizeHomeKitName)(`${cleanArea} ${output.name}`, `Output ${output.integrationId}`);
+        }
+    }
+    return (0, platformAccessory_1.sanitizeHomeKitName)(output.name, `Output ${output.integrationId}`);
+}
 function normalizePlatformConfig(config) {
     const safe = config && typeof config === 'object' ? config : { platform: settings_1.PLATFORM_NAME };
     const name = typeof safe.name === 'string' && safe.name.trim() ? safe.name.trim() : 'HomeWorks QS';
@@ -49,9 +90,11 @@ function normalizePlatformConfig(config) {
             exposePhantomButtons: raw.exposePhantomButtons !== false,
             exposePhysicalKeypads: raw.exposePhysicalKeypads === true,
             exposeTimeclocks: raw.exposeTimeclocks !== false,
+            prefixAreaName: raw.prefixAreaName !== false,
             keypadAccessoryMode: raw.keypadAccessoryMode === 'individual' ? 'individual' : 'grouped',
             includeAreas: normalizeStringList(raw.includeAreas),
             excludeAreas: normalizeStringList(raw.excludeAreas),
+            accessoryOverrides: normalizeOverrides(raw.accessoryOverrides),
         });
     }
     return { name, processors };
@@ -164,9 +207,16 @@ class HomeWorksQsPlatform {
             this.clients.push(client);
             const includeAreas = proc.includeAreas || [];
             const excludeAreas = proc.excludeAreas || [];
+            const overrideMap = new Map();
+            for (const ov of proc.accessoryOverrides || []) {
+                overrideMap.set(ov.integrationId, ov);
+            }
             const outputsToExpose = proc.exposeOutputs
                 ? db.outputs.filter((o) => {
                     if (seenOutputIds.has(o.integrationId)) {
+                        return false;
+                    }
+                    if (overrideMap.get(o.integrationId)?.hidden) {
                         return false;
                     }
                     if (!shouldIncludeArea(o.areaPath, includeAreas, excludeAreas)) {
@@ -200,11 +250,12 @@ class HomeWorksQsPlatform {
             const processorKey = proc.host.toLowerCase();
             const keypadMode = proc.keypadAccessoryMode === 'individual' ? 'individual' : 'grouped';
             let totalSelectedCount = 0;
+            const prefixAreaName = proc.prefixAreaName !== false;
             for (const output of outputsToExpose) {
                 totalSelectedCount++;
                 const uuid = this.api.hap.uuid.generate(`homeworks-qs:${processorKey}:output:${output.integrationId}`);
                 activeUUIDs.add(uuid);
-                const displayName = (0, platformAccessory_1.sanitizeHomeKitName)(output.name, `Output ${output.integrationId}`);
+                const displayName = buildOutputDisplayName(output, prefixAreaName, overrideMap.get(output.integrationId));
                 const existing = this.accessories.find((a) => a.UUID === uuid);
                 if (existing) {
                     existing.displayName = displayName;

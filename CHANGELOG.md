@@ -2,6 +2,11 @@
 
 All notable changes to `homebridge-lutron-homeworks-qs` are documented in this file.
 
+## [0.0.6] - 2026-12-09
+
+- **Auto-Prefix Room/Area Names (`prefixAreaName`, default `true`):** Automatically prefixes the cleaned Lutron room name to output names (e.g. `303 Master Bath` + `Exhaust Fan` → `Master Bath Exhaust Fan`), eliminating dozens of identical `Exhaust Fan`, `Downlights`, and `Shade 001` names in HomeKit without changing accessory UUIDs.
+- **Per-Accessory Overrides (`accessoryOverrides`):** Added optional `customName` and `hidden` overrides per `integrationId` in `config.schema.json`.
+
 ## [0.0.5] - 2026-12-09
 
 - **Timeclocks & Schedules Support:** Parse `<Timeclocks>` and `<TimeClockEvents>` from `/DbXmlInfo.xml`, log detected schedules on startup, and expose each Timeclock (`IntegrationID > 0`, configurable via `exposeTimeclocks`) as a HomeKit Switch (`On = Normal`, `Off = Suspend`) with real-time `~TIMECLOCK` / `?TIMECLOCK` / `#TIMECLOCK` LIP sync.
