@@ -121,6 +121,7 @@ class HomeWorksOutputAccessory {
             const on = Boolean(value);
             if (isPulsed) {
                 if (on) {
+                    this.platform.log.info(`[Output "${displayName}"] Pulsing #OUTPUT,${this.output.integrationId},1,100`);
                     this.client.setOutputLevel(this.output.integrationId, 100);
                     const resetTimer = setTimeout(() => {
                         this.service.updateCharacteristic(Characteristic.On, false);
@@ -239,6 +240,7 @@ class HomeWorksButtonAccessory {
             .onSet((value) => {
             const on = Boolean(value);
             if (on || ledComp !== undefined) {
+                this.platform.log.info(`[Button "${displayName}"] Triggering #DEVICE,${this.device.integrationId},${this.button.componentNumber},3`);
                 this.client.triggerButton(this.device.integrationId, this.button.componentNumber);
             }
             if (ledComp === undefined) {
@@ -310,6 +312,7 @@ class HomeWorksKeypadGroupedAccessory {
                 .onSet((value) => {
                 const on = Boolean(value);
                 if (on || ledComp !== undefined) {
+                    this.platform.log.info(`[Keypad "${keypadName}" / "${btnName}"] Triggering #DEVICE,${this.device.integrationId},${button.componentNumber},3`);
                     this.client.triggerButton(this.device.integrationId, button.componentNumber);
                 }
                 if (ledComp === undefined) {
