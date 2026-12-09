@@ -61,13 +61,16 @@ function parseHomeWorksXml(xml) {
     const areas = [];
     const outputs = [];
     const devices = [];
+    const timeclocks = [];
     const areaStack = [];
     const deviceGroupStack = [];
     let currentDevice = null;
     let currentComponentNumber = null;
     let currentComponentType = null;
+    let currentTimeclock = null;
     const seenOutputIds = new Set();
     const seenDeviceIds = new Set();
+    const seenTimeclockIds = new Set();
     // Scan XML tags sequentially (ignoring comments)
     const stripped = xml.replace(/<!--[\s\S]*?-->/g, '');
     const tagRe = /<(\/?)([A-Za-z_][\w:.-]*)([^>]*?)(\/?)>/g;
@@ -83,6 +86,15 @@ function parseHomeWorksXml(xml) {
             }
             else if (tagName === 'DeviceGroup') {
                 deviceGroupStack.pop();
+            }
+            else if (tagName === 'Timeclock') {
+                if (currentTimeclock) {
+                    if (!seenTimeclockIds.has(currentTimeclock.integrationId)) {
+                        seenTimeclockIds.add(currentTimeclock.integrationId);
+                        timeclocks.push(currentTimeclock);
+                    }
+                    currentTimeclock = null;
+                }
             }
             else if (tagName === 'Device') {
                 if (currentDevice) {
@@ -210,6 +222,47 @@ function parseHomeWorksXml(xml) {
                 buttonType,
                 ledLogic,
             });
+            continue;
+        }
+        if (tagName === 'Timeclock') {
+            const integrationId = parseInt(attrs.IntegrationID || '0', 10);
+            const tc = {
+                integrationId: Number.isFinite(integrationId) ? integrationId : 0,
+                name: (attrs.Name || `Timeclock ${integrationId}`).trim(),
+                type: parseInt(attrs.Type || '0', 10) || 0,
+                modes: [],
+                events: [],
+            };
+            if (isSelfClosing) {
+                if (!seenTimeclockIds.has(tc.integrationId)) {
+                    seenTimeclockIds.add(tc.integrationId);
+                    timeclocks.push(tc);
+                }
+            }
+            else {
+                currentTimeclock = tc;
+            }
+            continue;
+        }
+        if (tagName === 'TimeclockMode' && currentTimeclock) {
+            currentTimeclock.modes.push({
+                name: (attrs.Name || '').trim(),
+                index: parseInt(attrs.Index || '0', 10) || 0,
+                type: parseInt(attrs.Type || '0', 10) || 0,
+            });
+            continue;
+        }
+        if (tagName === 'TimeClockEvent' && currentTimeclock) {
+            currentTimeclock.events.push({
+                name: (attrs.Name || 'Event').trim(),
+                eventNumber: parseInt(attrs.EventNumber || '0', 10) || 0,
+                type: (attrs.Type || '').trim(),
+                time: (attrs.Time || '').trim(),
+                variableEvent: (attrs.VariableEvent || '').trim(),
+                scheduleType: (attrs.ScheduleType || '').trim(),
+                days: (attrs.Days || '').trim(),
+                mode: (attrs.Mode || '').trim(),
+            });
         }
     }
     return {
@@ -217,6 +270,7 @@ function parseHomeWorksXml(xml) {
         areas,
         outputs,
         devices,
+        timeclocks,
     };
 }
 //# sourceMappingURL=xmlParser.js.map

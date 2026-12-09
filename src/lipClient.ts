@@ -157,6 +157,7 @@ export class HomeWorksLipClient extends EventEmitter {
   public readonly config: Required<HomeWorksClientConfig>;
   public readonly outputLevels = new Map<number, number>();
   public readonly ledStates = new Map<string, number>();
+  public readonly timeclockModes = new Map<number, number>();
 
   private socket: net.Socket | null = null;
   private authState: LipAuthState = 'disconnected';
@@ -467,6 +468,19 @@ export class HomeWorksLipClient extends EventEmitter {
       if (Number.isFinite(groupId) && action === 3) {
         this.emit('occupancyState', groupId, state === 3 || state === 1);
       }
+      return;
+    }
+
+    // ~TIMECLOCK,<IntegrationID>,1,<ModeIndex>
+    if (line.startsWith('~TIMECLOCK,')) {
+      const parts = line.split(',');
+      const timeclockId = parseInt(parts[1], 10);
+      const action = parseInt(parts[2], 10);
+      const mode = parseInt(parts[3] || '0', 10);
+      if (Number.isFinite(timeclockId) && action === 1 && Number.isFinite(mode)) {
+        this.timeclockModes.set(timeclockId, mode);
+        this.emit('timeclockMode', timeclockId, mode);
+      }
     }
   }
 
@@ -537,5 +551,18 @@ export class HomeWorksLipClient extends EventEmitter {
 
   public queryLedState(deviceId: number, ledComponentNumber: number): void {
     this.sendRaw(`?DEVICE,${deviceId},${ledComponentNumber},9`);
+  }
+
+  public queryTimeclockMode(timeclockId: number): void {
+    this.sendRaw(`?TIMECLOCK,${timeclockId},1`);
+  }
+
+  public setTimeclockMode(timeclockId: number, modeIndex: number): void {
+    this.timeclockModes.set(timeclockId, modeIndex);
+    this.sendRaw(`#TIMECLOCK,${timeclockId},1,${modeIndex}`);
+  }
+
+  public triggerTimeclockEvent(timeclockId: number, eventNumber: number): void {
+    this.sendRaw(`#TIMECLOCK,${timeclockId},5,${eventNumber}`);
   }
 }

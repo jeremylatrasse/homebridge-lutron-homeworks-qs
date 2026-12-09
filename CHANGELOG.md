@@ -2,6 +2,10 @@
 
 All notable changes to `homebridge-lutron-homeworks-qs` are documented in this file.
 
+## [0.0.5] - 2026-12-09
+
+- **Timeclocks & Schedules Support:** Parse `<Timeclocks>` and `<TimeClockEvents>` from `/DbXmlInfo.xml`, log detected schedules on startup, and expose each Timeclock (`IntegrationID > 0`, configurable via `exposeTimeclocks`) as a HomeKit Switch (`On = Normal`, `Off = Suspend`) with real-time `~TIMECLOCK` / `?TIMECLOCK` / `#TIMECLOCK` LIP sync.
+
 ## [0.0.4] - 2026-12-09
 
 - **Silence `MaxListenersExceededWarning`:** Call `this.setMaxListeners(0)` in `HomeWorksLipClient` so systems with 100+ outputs/keypads subscribing to `outputLevel` / `ledState` events do not trigger Node's default 10-listener warning.

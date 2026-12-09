@@ -45,6 +45,7 @@ export declare class HomeWorksLipClient extends EventEmitter {
     readonly config: Required<HomeWorksClientConfig>;
     readonly outputLevels: Map<number, number>;
     readonly ledStates: Map<string, number>;
+    readonly timeclockModes: Map<number, number>;
     private socket;
     private authState;
     private isDestroyed;
@@ -75,4 +76,7 @@ export declare class HomeWorksLipClient extends EventEmitter {
     releaseButton(deviceId: number, componentNumber: number): void;
     triggerButton(deviceId: number, componentNumber: number): void;
     queryLedState(deviceId: number, ledComponentNumber: number): void;
+    queryTimeclockMode(timeclockId: number): void;
+    setTimeclockMode(timeclockId: number, modeIndex: number): void;
+    triggerTimeclockEvent(timeclockId: number, eventNumber: number): void;
 }

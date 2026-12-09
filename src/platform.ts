@@ -16,6 +16,7 @@ import {
   HomeWorksButtonAccessory,
   HomeWorksKeypadGroupedAccessory,
   HomeWorksOutputAccessory,
+  HomeWorksTimeclockAccessory,
   sanitizeHomeKitName,
 } from './platformAccessory';
 import {
@@ -25,7 +26,7 @@ import {
   PLUGIN_NAME,
   PLUGIN_VERSION,
 } from './settings';
-import { HomeWorksDevice, HomeWorksOutput, ParsedHomeWorksDatabase } from './xmlParser';
+import { HomeWorksDevice, HomeWorksOutput, HomeWorksTimeclock, ParsedHomeWorksDatabase } from './xmlParser';
 
 export type KeypadAccessoryMode = 'grouped' | 'individual';
 
@@ -40,6 +41,7 @@ export interface HomeWorksProcessorConfig {
   exposeOutputs?: boolean;
   exposePhantomButtons?: boolean;
   exposePhysicalKeypads?: boolean;
+  exposeTimeclocks?: boolean;
   keypadAccessoryMode?: KeypadAccessoryMode;
   includeAreas?: string[];
   excludeAreas?: string[];
@@ -97,6 +99,7 @@ export function normalizePlatformConfig(config: PlatformConfig | undefined): Nor
       exposeOutputs: raw.exposeOutputs !== false,
       exposePhantomButtons: raw.exposePhantomButtons !== false,
       exposePhysicalKeypads: raw.exposePhysicalKeypads === true,
+      exposeTimeclocks: raw.exposeTimeclocks !== false,
       keypadAccessoryMode: raw.keypadAccessoryMode === 'individual' ? 'individual' : 'grouped',
       includeAreas: normalizeStringList(raw.includeAreas),
       excludeAreas: normalizeStringList(raw.excludeAreas),
@@ -185,6 +188,7 @@ export class HomeWorksQsPlatform implements DynamicPlatformPlugin {
     const activeUUIDs = new Set<string>();
     const seenOutputIds = new Set<number>();
     const seenDeviceIds = new Set<number>();
+    const seenTimeclockIds = new Set<number>();
     const pendingRegistrations: PlatformAccessory[] = [];
 
     for (const [idx, proc] of processors.entries()) {
@@ -208,8 +212,16 @@ export class HomeWorksQsPlatform implements DynamicPlatformPlugin {
           password: proc.password,
         });
         this.log.info(
-          `[${proc.name}] Loaded DbXmlInfo.xml (${db.projectName}): ${db.areas.length} areas, ${db.outputs.length} outputs, ${db.devices.length} devices.`,
+          `[${proc.name}] Loaded DbXmlInfo.xml (${db.projectName}): ${db.areas.length} areas, ${db.outputs.length} outputs, ${db.devices.length} devices, ${db.timeclocks.length} timeclocks.`,
         );
+        for (const tc of db.timeclocks) {
+          if (tc.events.length > 0) {
+            const eventSummary = tc.events
+              .map((ev) => `${ev.name} (${ev.variableEvent || ev.time || ev.type})`)
+              .join(', ');
+            this.log.info(`[${proc.name}] Schedule "${tc.name}" (ID ${tc.integrationId}): ${eventSummary}`);
+          }
+        }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         this.log.error(`[${proc.name}] Failed to fetch DbXmlInfo.xml from ${proc.host}:${proc.httpPort}: ${msg}`);
@@ -257,6 +269,17 @@ export class HomeWorksQsPlatform implements DynamicPlatformPlugin {
         }
         return allowed;
       });
+
+      const timeclocksToExpose: HomeWorksTimeclock[] =
+        proc.exposeTimeclocks !== false && includeAreas.length === 0
+          ? db.timeclocks.filter((tc) => {
+              if (tc.integrationId <= 0 || seenTimeclockIds.has(tc.integrationId)) {
+                return false;
+              }
+              seenTimeclockIds.add(tc.integrationId);
+              return true;
+            })
+          : [];
 
       const processorKey = proc.host.toLowerCase();
       const keypadMode = proc.keypadAccessoryMode === 'individual' ? 'individual' : 'grouped';
@@ -326,8 +349,25 @@ export class HomeWorksQsPlatform implements DynamicPlatformPlugin {
         }
       }
 
+      for (const tc of timeclocksToExpose) {
+        totalSelectedCount++;
+        const uuid = this.api.hap.uuid.generate(`homeworks-qs:${processorKey}:timeclock:${tc.integrationId}`);
+        activeUUIDs.add(uuid);
+        const displayName = sanitizeHomeKitName(tc.name, `Timeclock ${tc.integrationId}`);
+        const existing = this.accessories.find((a) => a.UUID === uuid);
+        if (existing) {
+          existing.displayName = displayName;
+          new HomeWorksTimeclockAccessory(this, existing, client, tc);
+          this.api.updatePlatformAccessories([existing]);
+        } else {
+          const acc = new this.api.platformAccessory(displayName, uuid);
+          new HomeWorksTimeclockAccessory(this, acc, client, tc);
+          pendingRegistrations.push(acc);
+        }
+      }
+
       this.log.info(
-        `[${proc.name}] Selected ${outputsToExpose.length} outputs and ${devicesToExpose.length} keypads (${totalSelectedCount} HomeKit accessories, mode=${keypadMode}).`,
+        `[${proc.name}] Selected ${outputsToExpose.length} outputs, ${devicesToExpose.length} keypads, ${timeclocksToExpose.length} timeclocks (${totalSelectedCount} HomeKit accessories, mode=${keypadMode}).`,
       );
       if (totalSelectedCount > 149) {
         this.log.warn(
@@ -345,6 +385,9 @@ export class HomeWorksQsPlatform implements DynamicPlatformPlugin {
               client.queryLedState(device.integrationId, btn.ledComponentNumber);
             }
           }
+        }
+        for (const tc of timeclocksToExpose) {
+          client.queryTimeclockMode(tc.integrationId);
         }
       });
 

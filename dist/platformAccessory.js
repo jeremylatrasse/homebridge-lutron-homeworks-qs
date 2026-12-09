@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.HomeWorksKeypadGroupedAccessory = exports.HomeWorksButtonAccessory = exports.HomeWorksOutputAccessory = void 0;
+exports.HomeWorksTimeclockAccessory = exports.HomeWorksKeypadGroupedAccessory = exports.HomeWorksButtonAccessory = exports.HomeWorksOutputAccessory = void 0;
 exports.sanitizeHomeKitName = sanitizeHomeKitName;
 const settings_1 = require("./settings");
 function sanitizeHomeKitName(rawName, fallback = 'HomeWorks Control') {
@@ -343,4 +343,52 @@ class HomeWorksKeypadGroupedAccessory {
     }
 }
 exports.HomeWorksKeypadGroupedAccessory = HomeWorksKeypadGroupedAccessory;
+/**
+ * Exposes a HomeWorks QS Timeclock (schedule) as a HomeKit Switch (On = Normal, Off = Suspend).
+ */
+class HomeWorksTimeclockAccessory {
+    platform;
+    accessory;
+    client;
+    timeclock;
+    service;
+    normalIndex;
+    suspendIndex;
+    constructor(platform, accessory, client, timeclock) {
+        this.platform = platform;
+        this.accessory = accessory;
+        this.client = client;
+        this.timeclock = timeclock;
+        const { Service, Characteristic } = this.platform.api.hap;
+        const displayName = sanitizeHomeKitName(timeclock.name, `Timeclock ${timeclock.integrationId}`);
+        this.normalIndex = timeclock.modes.find((m) => /^normal$/i.test(m.name))?.index ?? 3;
+        this.suspendIndex = timeclock.modes.find((m) => /^suspend$/i.test(m.name))?.index ?? 1;
+        this.accessory
+            .getService(Service.AccessoryInformation)
+            .setCharacteristic(Characteristic.Manufacturer, 'Lutron')
+            .setCharacteristic(Characteristic.Model, 'HomeWorks QS Timeclock')
+            .setCharacteristic(Characteristic.SerialNumber, `TC-${timeclock.integrationId}`)
+            .setCharacteristic(Characteristic.FirmwareRevision, settings_1.PLUGIN_VERSION);
+        this.service =
+            this.accessory.getService(Service.Switch) || this.accessory.addService(Service.Switch, displayName);
+        this.service.setCharacteristic(Characteristic.Name, displayName);
+        this.service
+            .getCharacteristic(Characteristic.On)
+            .onGet(() => {
+            const mode = this.client.timeclockModes.get(this.timeclock.integrationId);
+            return mode === undefined ? true : mode !== this.suspendIndex;
+        })
+            .onSet((value) => {
+            const enabled = Boolean(value);
+            const targetMode = enabled ? this.normalIndex : this.suspendIndex;
+            this.client.setTimeclockMode(this.timeclock.integrationId, targetMode);
+        });
+        this.client.on('timeclockMode', (timeclockId, mode) => {
+            if (timeclockId === this.timeclock.integrationId) {
+                this.service.updateCharacteristic(Characteristic.On, mode !== this.suspendIndex);
+            }
+        });
+    }
+}
+exports.HomeWorksTimeclockAccessory = HomeWorksTimeclockAccessory;
 //# sourceMappingURL=platformAccessory.js.map

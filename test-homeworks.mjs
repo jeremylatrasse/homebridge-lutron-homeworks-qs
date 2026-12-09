@@ -11,7 +11,11 @@ import {
   normalizePlatformConfig,
   shouldIncludeArea,
 } from './dist/platform.js';
-import { HomeWorksKeypadGroupedAccessory, sanitizeHomeKitName } from './dist/platformAccessory.js';
+import {
+  HomeWorksKeypadGroupedAccessory,
+  HomeWorksTimeclockAccessory,
+  sanitizeHomeKitName,
+} from './dist/platformAccessory.js';
 import { PLATFORM_NAME, PLUGIN_NAME } from './dist/settings.js';
 import { classifyOutputType, parseHomeWorksXml } from './dist/xmlParser.js';
 
@@ -75,6 +79,19 @@ const sampleXml = `<?xml version="1.0" encoding="UTF-8" ?>
       </Areas>
     </Area>
   </Areas>
+  <Timeclocks>
+    <Timeclock Name="Exterior" UUID="36" IntegrationID="3" Type="0">
+      <TimeclockModes>
+        <TimeclockMode Name="Away" Index="0" Type="2" />
+        <TimeclockMode Name="Suspend" Index="1" Type="4" />
+        <TimeclockMode Name="Alternate" Index="2" Type="3" />
+        <TimeclockMode Name="Normal" Index="3" Type="1" />
+      </TimeclockModes>
+      <TimeClockEvents>
+        <TimeClockEvent Name="Street Numbers On" Type="Variable" VariableEvent="Sunset" EventNumber="1" ScheduleType="Weekly" Days="Sunday,Monday" Mode="Normal" />
+      </TimeClockEvents>
+    </Timeclock>
+  </Timeclocks>
 </Project>`;
 
 const parsed = parseHomeWorksXml(sampleXml);
@@ -94,7 +111,12 @@ assert.strictEqual(parsed.devices[1].isPhantom, true);
 assert.strictEqual(parsed.devices[1].deviceType, 'PHANTOM');
 assert.strictEqual(parsed.devices[1].buttons[0].displayName, 'Camelia Open');
 assert.strictEqual(parsed.devices[1].buttons[0].ledComponentNumber, undefined);
-console.log('  ✓ DbXmlInfo.xml parser (Areas, Outputs, Phantom Keypads & LED pairing)');
+assert.strictEqual(parsed.timeclocks.length, 1);
+assert.strictEqual(parsed.timeclocks[0].name, 'Exterior');
+assert.strictEqual(parsed.timeclocks[0].integrationId, 3);
+assert.strictEqual(parsed.timeclocks[0].events.length, 1);
+assert.strictEqual(parsed.timeclocks[0].events[0].variableEvent, 'Sunset');
+console.log('  ✓ DbXmlInfo.xml parser (Areas, Outputs, Phantom Keypads, LEDs & Timeclocks)');
 
 // 3. Area filter & sanitization
 assert.strictEqual(shouldIncludeArea('Floor 001 / Phantoms', ['Phantoms'], []), true);
@@ -234,6 +256,24 @@ console.log('  ✓ Mock LIP Telnet login, output query & Phantom button press/re
   assert.strictEqual(groupedServices[0].subtype, 'btn-1');
   testLip.emit('ledState', 91, 81, 1);
   assert.strictEqual(groupedServices[0]._values.get('On'), true);
+
+  // Verify Timeclock accessory toggles Normal (index 3) / Suspend (index 1)
+  const tcSvc = makeFakeSvc('Exterior', 'tc');
+  const tcAcc = {
+    services: [tcSvc],
+    getService: (t) => (t === 'Info' ? makeFakeSvc('Info', 'info') : tcSvc),
+    addService: () => tcSvc,
+  };
+  new HomeWorksTimeclockAccessory(
+    { api: { hap: { Service: { AccessoryInformation: 'Info', Switch: 'Switch' }, Characteristic: { Name: 'Name', Manufacturer: 'Manufacturer', Model: 'Model', SerialNumber: 'SerialNumber', FirmwareRevision: 'FirmwareRevision', On: 'On' } } } },
+    tcAcc,
+    testLip,
+    parsed.timeclocks[0],
+  );
+  testLip.emit('timeclockMode', 3, 1); // Suspend
+  assert.strictEqual(tcSvc._values.get('On'), false);
+  testLip.emit('timeclockMode', 3, 3); // Normal
+  assert.strictEqual(tcSvc._values.get('On'), true);
   testLip.stop();
 
   const hapWarnings = [];

@@ -11,6 +11,7 @@ export interface HomeWorksProcessorConfig {
     exposeOutputs?: boolean;
     exposePhantomButtons?: boolean;
     exposePhysicalKeypads?: boolean;
+    exposeTimeclocks?: boolean;
     keypadAccessoryMode?: KeypadAccessoryMode;
     includeAreas?: string[];
     excludeAreas?: string[];

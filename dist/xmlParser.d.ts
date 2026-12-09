@@ -36,11 +36,34 @@ export interface HomeWorksAreaSummary {
     path: string;
     occupancyGroupId: number;
 }
+export interface HomeWorksTimeclockMode {
+    name: string;
+    index: number;
+    type: number;
+}
+export interface HomeWorksTimeclockEvent {
+    name: string;
+    eventNumber: number;
+    type: string;
+    time: string;
+    variableEvent: string;
+    scheduleType: string;
+    days: string;
+    mode: string;
+}
+export interface HomeWorksTimeclock {
+    integrationId: number;
+    name: string;
+    type: number;
+    modes: HomeWorksTimeclockMode[];
+    events: HomeWorksTimeclockEvent[];
+}
 export interface ParsedHomeWorksDatabase {
     projectName: string;
     areas: HomeWorksAreaSummary[];
     outputs: HomeWorksOutput[];
     devices: HomeWorksDevice[];
+    timeclocks: HomeWorksTimeclock[];
 }
 export declare function decodeXmlEntities(value: string): string;
 export declare function classifyOutputType(outputType: string): OutputCategory;

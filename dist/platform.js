@@ -48,6 +48,7 @@ function normalizePlatformConfig(config) {
             exposeOutputs: raw.exposeOutputs !== false,
             exposePhantomButtons: raw.exposePhantomButtons !== false,
             exposePhysicalKeypads: raw.exposePhysicalKeypads === true,
+            exposeTimeclocks: raw.exposeTimeclocks !== false,
             keypadAccessoryMode: raw.keypadAccessoryMode === 'individual' ? 'individual' : 'grouped',
             includeAreas: normalizeStringList(raw.includeAreas),
             excludeAreas: normalizeStringList(raw.excludeAreas),
@@ -116,6 +117,7 @@ class HomeWorksQsPlatform {
         const activeUUIDs = new Set();
         const seenOutputIds = new Set();
         const seenDeviceIds = new Set();
+        const seenTimeclockIds = new Set();
         const pendingRegistrations = [];
         for (const [idx, proc] of processors.entries()) {
             if (!proc.host) {
@@ -136,7 +138,15 @@ class HomeWorksQsPlatform {
                     username: proc.username,
                     password: proc.password,
                 });
-                this.log.info(`[${proc.name}] Loaded DbXmlInfo.xml (${db.projectName}): ${db.areas.length} areas, ${db.outputs.length} outputs, ${db.devices.length} devices.`);
+                this.log.info(`[${proc.name}] Loaded DbXmlInfo.xml (${db.projectName}): ${db.areas.length} areas, ${db.outputs.length} outputs, ${db.devices.length} devices, ${db.timeclocks.length} timeclocks.`);
+                for (const tc of db.timeclocks) {
+                    if (tc.events.length > 0) {
+                        const eventSummary = tc.events
+                            .map((ev) => `${ev.name} (${ev.variableEvent || ev.time || ev.type})`)
+                            .join(', ');
+                        this.log.info(`[${proc.name}] Schedule "${tc.name}" (ID ${tc.integrationId}): ${eventSummary}`);
+                    }
+                }
             }
             catch (err) {
                 const msg = err instanceof Error ? err.message : String(err);
@@ -178,6 +188,15 @@ class HomeWorksQsPlatform {
                 }
                 return allowed;
             });
+            const timeclocksToExpose = proc.exposeTimeclocks !== false && includeAreas.length === 0
+                ? db.timeclocks.filter((tc) => {
+                    if (tc.integrationId <= 0 || seenTimeclockIds.has(tc.integrationId)) {
+                        return false;
+                    }
+                    seenTimeclockIds.add(tc.integrationId);
+                    return true;
+                })
+                : [];
             const processorKey = proc.host.toLowerCase();
             const keypadMode = proc.keypadAccessoryMode === 'individual' ? 'individual' : 'grouped';
             let totalSelectedCount = 0;
@@ -239,7 +258,24 @@ class HomeWorksQsPlatform {
                     }
                 }
             }
-            this.log.info(`[${proc.name}] Selected ${outputsToExpose.length} outputs and ${devicesToExpose.length} keypads (${totalSelectedCount} HomeKit accessories, mode=${keypadMode}).`);
+            for (const tc of timeclocksToExpose) {
+                totalSelectedCount++;
+                const uuid = this.api.hap.uuid.generate(`homeworks-qs:${processorKey}:timeclock:${tc.integrationId}`);
+                activeUUIDs.add(uuid);
+                const displayName = (0, platformAccessory_1.sanitizeHomeKitName)(tc.name, `Timeclock ${tc.integrationId}`);
+                const existing = this.accessories.find((a) => a.UUID === uuid);
+                if (existing) {
+                    existing.displayName = displayName;
+                    new platformAccessory_1.HomeWorksTimeclockAccessory(this, existing, client, tc);
+                    this.api.updatePlatformAccessories([existing]);
+                }
+                else {
+                    const acc = new this.api.platformAccessory(displayName, uuid);
+                    new platformAccessory_1.HomeWorksTimeclockAccessory(this, acc, client, tc);
+                    pendingRegistrations.push(acc);
+                }
+            }
+            this.log.info(`[${proc.name}] Selected ${outputsToExpose.length} outputs, ${devicesToExpose.length} keypads, ${timeclocksToExpose.length} timeclocks (${totalSelectedCount} HomeKit accessories, mode=${keypadMode}).`);
             if (totalSelectedCount > 149) {
                 this.log.warn(`[${proc.name}] ${totalSelectedCount} accessories exceeds HomeKit's 149-accessory per-bridge limit. Disable "Expose Physical Keypads" or split floors using Include/Exclude Areas across separate Child Bridges.`);
             }
@@ -253,6 +289,9 @@ class HomeWorksQsPlatform {
                             client.queryLedState(device.integrationId, btn.ledComponentNumber);
                         }
                     }
+                }
+                for (const tc of timeclocksToExpose) {
+                    client.queryTimeclockMode(tc.integrationId);
                 }
             });
             client.start();

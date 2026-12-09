@@ -155,6 +155,7 @@ class HomeWorksLipClient extends node_events_1.EventEmitter {
     config;
     outputLevels = new Map();
     ledStates = new Map();
+    timeclockModes = new Map();
     socket = null;
     authState = 'disconnected';
     isDestroyed = false;
@@ -437,6 +438,18 @@ class HomeWorksLipClient extends node_events_1.EventEmitter {
             if (Number.isFinite(groupId) && action === 3) {
                 this.emit('occupancyState', groupId, state === 3 || state === 1);
             }
+            return;
+        }
+        // ~TIMECLOCK,<IntegrationID>,1,<ModeIndex>
+        if (line.startsWith('~TIMECLOCK,')) {
+            const parts = line.split(',');
+            const timeclockId = parseInt(parts[1], 10);
+            const action = parseInt(parts[2], 10);
+            const mode = parseInt(parts[3] || '0', 10);
+            if (Number.isFinite(timeclockId) && action === 1 && Number.isFinite(mode)) {
+                this.timeclockModes.set(timeclockId, mode);
+                this.emit('timeclockMode', timeclockId, mode);
+            }
         }
     }
     sendRaw(command) {
@@ -498,6 +511,16 @@ class HomeWorksLipClient extends node_events_1.EventEmitter {
     }
     queryLedState(deviceId, ledComponentNumber) {
         this.sendRaw(`?DEVICE,${deviceId},${ledComponentNumber},9`);
+    }
+    queryTimeclockMode(timeclockId) {
+        this.sendRaw(`?TIMECLOCK,${timeclockId},1`);
+    }
+    setTimeclockMode(timeclockId, modeIndex) {
+        this.timeclockModes.set(timeclockId, modeIndex);
+        this.sendRaw(`#TIMECLOCK,${timeclockId},1,${modeIndex}`);
+    }
+    triggerTimeclockEvent(timeclockId, eventNumber) {
+        this.sendRaw(`#TIMECLOCK,${timeclockId},5,${eventNumber}`);
     }
 }
 exports.HomeWorksLipClient = HomeWorksLipClient;

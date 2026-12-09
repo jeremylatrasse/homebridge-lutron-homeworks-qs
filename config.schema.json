@@ -84,6 +84,11 @@
               "type": "boolean",
               "default": false
             },
+            "exposeTimeclocks": {
+              "title": "Expose Timeclocks / Schedules (On = Normal, Off = Suspend)",
+              "type": "boolean",
+              "default": true
+            },
             "keypadAccessoryMode": {
               "title": "Keypad Accessory Mode",
               "type": "string",

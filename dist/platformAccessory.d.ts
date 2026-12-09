@@ -1,7 +1,7 @@
 import type { PlatformAccessory } from 'homebridge';
 import { HomeWorksLipClient } from './lipClient';
 import { HomeWorksQsPlatform } from './platform';
-import { HomeWorksButton, HomeWorksDevice, HomeWorksOutput } from './xmlParser';
+import { HomeWorksButton, HomeWorksDevice, HomeWorksOutput, HomeWorksTimeclock } from './xmlParser';
 export declare function sanitizeHomeKitName(rawName: string | undefined, fallback?: string): string;
 /**
  * Exposes a HomeWorks QS Output (dimmer, switch, fan, shade, or pulsed CCO) as a HomeKit accessory.
@@ -47,4 +47,17 @@ export declare class HomeWorksKeypadGroupedAccessory {
     private readonly device;
     private readonly buttonServices;
     constructor(platform: HomeWorksQsPlatform, accessory: PlatformAccessory, client: HomeWorksLipClient, device: HomeWorksDevice);
+}
+/**
+ * Exposes a HomeWorks QS Timeclock (schedule) as a HomeKit Switch (On = Normal, Off = Suspend).
+ */
+export declare class HomeWorksTimeclockAccessory {
+    private readonly platform;
+    private readonly accessory;
+    private readonly client;
+    private readonly timeclock;
+    private readonly service;
+    private readonly normalIndex;
+    private readonly suspendIndex;
+    constructor(platform: HomeWorksQsPlatform, accessory: PlatformAccessory, client: HomeWorksLipClient, timeclock: HomeWorksTimeclock);
 }

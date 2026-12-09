@@ -2,7 +2,7 @@ import type { CharacteristicValue, PlatformAccessory, Service } from 'homebridge
 import { HomeWorksLipClient } from './lipClient';
 import { HomeWorksQsPlatform } from './platform';
 import { PLUGIN_VERSION } from './settings';
-import { HomeWorksButton, HomeWorksDevice, HomeWorksOutput } from './xmlParser';
+import { HomeWorksButton, HomeWorksDevice, HomeWorksOutput, HomeWorksTimeclock } from './xmlParser';
 
 export function sanitizeHomeKitName(rawName: string | undefined, fallback = 'HomeWorks Control'): string {
   if (typeof rawName !== 'string') {
@@ -375,6 +375,57 @@ export class HomeWorksKeypadGroupedAccessory {
             svc.updateCharacteristic(Characteristic.On, state > 0);
           }
         }
+      }
+    });
+  }
+}
+
+/**
+ * Exposes a HomeWorks QS Timeclock (schedule) as a HomeKit Switch (On = Normal, Off = Suspend).
+ */
+export class HomeWorksTimeclockAccessory {
+  private readonly service: Service;
+  private readonly normalIndex: number;
+  private readonly suspendIndex: number;
+
+  constructor(
+    private readonly platform: HomeWorksQsPlatform,
+    private readonly accessory: PlatformAccessory,
+    private readonly client: HomeWorksLipClient,
+    private readonly timeclock: HomeWorksTimeclock,
+  ) {
+    const { Service, Characteristic } = this.platform.api.hap;
+    const displayName = sanitizeHomeKitName(timeclock.name, `Timeclock ${timeclock.integrationId}`);
+
+    this.normalIndex = timeclock.modes.find((m) => /^normal$/i.test(m.name))?.index ?? 3;
+    this.suspendIndex = timeclock.modes.find((m) => /^suspend$/i.test(m.name))?.index ?? 1;
+
+    this.accessory
+      .getService(Service.AccessoryInformation)!
+      .setCharacteristic(Characteristic.Manufacturer, 'Lutron')
+      .setCharacteristic(Characteristic.Model, 'HomeWorks QS Timeclock')
+      .setCharacteristic(Characteristic.SerialNumber, `TC-${timeclock.integrationId}`)
+      .setCharacteristic(Characteristic.FirmwareRevision, PLUGIN_VERSION);
+
+    this.service =
+      this.accessory.getService(Service.Switch) || this.accessory.addService(Service.Switch, displayName);
+    this.service.setCharacteristic(Characteristic.Name, displayName);
+
+    this.service
+      .getCharacteristic(Characteristic.On)
+      .onGet(() => {
+        const mode = this.client.timeclockModes.get(this.timeclock.integrationId);
+        return mode === undefined ? true : mode !== this.suspendIndex;
+      })
+      .onSet((value: CharacteristicValue) => {
+        const enabled = Boolean(value);
+        const targetMode = enabled ? this.normalIndex : this.suspendIndex;
+        this.client.setTimeclockMode(this.timeclock.integrationId, targetMode);
+      });
+
+    this.client.on('timeclockMode', (timeclockId: number, mode: number) => {
+      if (timeclockId === this.timeclock.integrationId) {
+        this.service.updateCharacteristic(Characteristic.On, mode !== this.suspendIndex);
       }
     });
   }

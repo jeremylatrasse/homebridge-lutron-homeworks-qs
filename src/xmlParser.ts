@@ -41,11 +41,37 @@ export interface HomeWorksAreaSummary {
   occupancyGroupId: number;
 }
 
+export interface HomeWorksTimeclockMode {
+  name: string;
+  index: number;
+  type: number;
+}
+
+export interface HomeWorksTimeclockEvent {
+  name: string;
+  eventNumber: number;
+  type: string;
+  time: string;
+  variableEvent: string;
+  scheduleType: string;
+  days: string;
+  mode: string;
+}
+
+export interface HomeWorksTimeclock {
+  integrationId: number;
+  name: string;
+  type: number;
+  modes: HomeWorksTimeclockMode[];
+  events: HomeWorksTimeclockEvent[];
+}
+
 export interface ParsedHomeWorksDatabase {
   projectName: string;
   areas: HomeWorksAreaSummary[];
   outputs: HomeWorksOutput[];
   devices: HomeWorksDevice[];
+  timeclocks: HomeWorksTimeclock[];
 }
 
 const ENTITY_MAP: Record<string, string> = {
@@ -111,15 +137,18 @@ export function parseHomeWorksXml(xml: string): ParsedHomeWorksDatabase {
   const areas: HomeWorksAreaSummary[] = [];
   const outputs: HomeWorksOutput[] = [];
   const devices: HomeWorksDevice[] = [];
+  const timeclocks: HomeWorksTimeclock[] = [];
 
   const areaStack: Array<{ name: string; integrationId: number; occupancyGroupId: number }> = [];
   const deviceGroupStack: string[] = [];
   let currentDevice: HomeWorksDevice | null = null;
   let currentComponentNumber: number | null = null;
   let currentComponentType: string | null = null;
+  let currentTimeclock: HomeWorksTimeclock | null = null;
 
   const seenOutputIds = new Set<number>();
   const seenDeviceIds = new Set<number>();
+  const seenTimeclockIds = new Set<number>();
 
   // Scan XML tags sequentially (ignoring comments)
   const stripped = xml.replace(/<!--[\s\S]*?-->/g, '');
@@ -137,6 +166,14 @@ export function parseHomeWorksXml(xml: string): ParsedHomeWorksDatabase {
         areaStack.pop();
       } else if (tagName === 'DeviceGroup') {
         deviceGroupStack.pop();
+      } else if (tagName === 'Timeclock') {
+        if (currentTimeclock) {
+          if (!seenTimeclockIds.has(currentTimeclock.integrationId)) {
+            seenTimeclockIds.add(currentTimeclock.integrationId);
+            timeclocks.push(currentTimeclock);
+          }
+          currentTimeclock = null;
+        }
       } else if (tagName === 'Device') {
         if (currentDevice) {
           // Pair LEDs with buttons when ComponentNumbers match 1:1 or +80 offset (QS convention)
@@ -274,6 +311,49 @@ export function parseHomeWorksXml(xml: string): ParsedHomeWorksDatabase {
         buttonType,
         ledLogic,
       });
+      continue;
+    }
+
+    if (tagName === 'Timeclock') {
+      const integrationId = parseInt(attrs.IntegrationID || '0', 10);
+      const tc: HomeWorksTimeclock = {
+        integrationId: Number.isFinite(integrationId) ? integrationId : 0,
+        name: (attrs.Name || `Timeclock ${integrationId}`).trim(),
+        type: parseInt(attrs.Type || '0', 10) || 0,
+        modes: [],
+        events: [],
+      };
+      if (isSelfClosing) {
+        if (!seenTimeclockIds.has(tc.integrationId)) {
+          seenTimeclockIds.add(tc.integrationId);
+          timeclocks.push(tc);
+        }
+      } else {
+        currentTimeclock = tc;
+      }
+      continue;
+    }
+
+    if (tagName === 'TimeclockMode' && currentTimeclock) {
+      currentTimeclock.modes.push({
+        name: (attrs.Name || '').trim(),
+        index: parseInt(attrs.Index || '0', 10) || 0,
+        type: parseInt(attrs.Type || '0', 10) || 0,
+      });
+      continue;
+    }
+
+    if (tagName === 'TimeClockEvent' && currentTimeclock) {
+      currentTimeclock.events.push({
+        name: (attrs.Name || 'Event').trim(),
+        eventNumber: parseInt(attrs.EventNumber || '0', 10) || 0,
+        type: (attrs.Type || '').trim(),
+        time: (attrs.Time || '').trim(),
+        variableEvent: (attrs.VariableEvent || '').trim(),
+        scheduleType: (attrs.ScheduleType || '').trim(),
+        days: (attrs.Days || '').trim(),
+        mode: (attrs.Mode || '').trim(),
+      });
     }
   }
 
@@ -282,5 +362,6 @@ export function parseHomeWorksXml(xml: string): ParsedHomeWorksDatabase {
     areas,
     outputs,
     devices,
+    timeclocks,
   };
 }
