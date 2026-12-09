@@ -1,0 +1,261 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.HomeWorksButtonAccessory = exports.HomeWorksOutputAccessory = void 0;
+exports.sanitizeHomeKitName = sanitizeHomeKitName;
+const settings_1 = require("./settings");
+function sanitizeHomeKitName(rawName, fallback = 'HomeWorks Control') {
+    if (typeof rawName !== 'string') {
+        return fallback;
+    }
+    const cleaned = rawName
+        .replace(/\+/g, ' and ')
+        .replace(/[()[\]{}/\\:]/g, ' ')
+        .replace(/[^a-zA-Z0-9 '-]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .replace(/^[^a-zA-Z0-9]+/, '')
+        .replace(/[^a-zA-Z0-9]+$/, '');
+    return cleaned.length > 0 ? cleaned.slice(0, 64) : fallback;
+}
+/**
+ * Exposes a HomeWorks QS Output (dimmer, switch, fan, shade, or pulsed CCO) as a HomeKit accessory.
+ */
+class HomeWorksOutputAccessory {
+    platform;
+    accessory;
+    client;
+    output;
+    service;
+    targetLevel = 0;
+    constructor(platform, accessory, client, output) {
+        this.platform = platform;
+        this.accessory = accessory;
+        this.client = client;
+        this.output = output;
+        const { Service, Characteristic } = this.platform;
+        const displayName = sanitizeHomeKitName(output.name, `Output ${output.integrationId}`);
+        this.targetLevel = this.client.outputLevels.get(output.integrationId) ?? 0;
+        const infoService = this.accessory.getService(Service.AccessoryInformation);
+        infoService
+            .setCharacteristic(Characteristic.Name, displayName)
+            .setCharacteristic(Characteristic.Manufacturer, 'Lutron')
+            .setCharacteristic(Characteristic.Model, `HomeWorks QS (${output.outputType})`)
+            .setCharacteristic(Characteristic.SerialNumber, `HWQS-OUT-${output.integrationId}`)
+            .setCharacteristic(Characteristic.FirmwareRevision, settings_1.PLUGIN_VERSION);
+        if (output.category === 'shade') {
+            this.service =
+                this.accessory.getService(Service.WindowCovering) ||
+                    this.accessory.addService(Service.WindowCovering, displayName);
+            this.configureShade(displayName);
+        }
+        else if (output.category === 'fan') {
+            this.service =
+                this.accessory.getService(Service.Fan) ||
+                    this.accessory.addService(Service.Fan, displayName);
+            this.configureFan(displayName);
+        }
+        else if (output.category === 'dimmer') {
+            this.service =
+                this.accessory.getService(Service.Lightbulb) ||
+                    this.accessory.addService(Service.Lightbulb, displayName);
+            this.configureDimmer(displayName);
+        }
+        else {
+            this.service =
+                this.accessory.getService(Service.Switch) ||
+                    this.accessory.addService(Service.Switch, displayName);
+            this.configureSwitch(displayName, output.category === 'pulsed');
+        }
+        this.client.on('outputLevel', (id, level) => {
+            if (id !== this.output.integrationId) {
+                return;
+            }
+            this.targetLevel = level;
+            this.pushLevelUpdate(level);
+        });
+    }
+    setDisplayNames(svc, name) {
+        const { Characteristic } = this.platform;
+        svc.displayName = name;
+        svc.setCharacteristic(Characteristic.Name, name);
+        if (!svc.testCharacteristic(Characteristic.ConfiguredName)) {
+            svc.addOptionalCharacteristic(Characteristic.ConfiguredName);
+        }
+        svc.setCharacteristic(Characteristic.ConfiguredName, name);
+    }
+    configureDimmer(displayName) {
+        const { Characteristic } = this.platform;
+        this.setDisplayNames(this.service, displayName);
+        this.service
+            .getCharacteristic(Characteristic.On)
+            .onGet(() => (this.client.outputLevels.get(this.output.integrationId) ?? 0) > 0)
+            .onSet((value) => {
+            const on = Boolean(value);
+            const current = this.client.outputLevels.get(this.output.integrationId) ?? 0;
+            if (on) {
+                const next = current > 0 ? current : (this.targetLevel > 0 ? this.targetLevel : 100);
+                this.client.setOutputLevel(this.output.integrationId, next);
+            }
+            else {
+                this.client.setOutputLevel(this.output.integrationId, 0);
+            }
+        });
+        this.service
+            .getCharacteristic(Characteristic.Brightness)
+            .onGet(() => Math.round(this.client.outputLevels.get(this.output.integrationId) ?? 0))
+            .onSet((value) => {
+            const level = Math.min(100, Math.max(0, Math.round(Number(value))));
+            if (level > 0) {
+                this.targetLevel = level;
+            }
+            this.client.setOutputLevel(this.output.integrationId, level);
+        });
+    }
+    configureSwitch(displayName, isPulsed) {
+        const { Characteristic } = this.platform;
+        this.setDisplayNames(this.service, displayName);
+        this.service
+            .getCharacteristic(Characteristic.On)
+            .onGet(() => (this.client.outputLevels.get(this.output.integrationId) ?? 0) > 0)
+            .onSet((value) => {
+            const on = Boolean(value);
+            if (isPulsed) {
+                if (on) {
+                    this.client.setOutputLevel(this.output.integrationId, 100);
+                    const resetTimer = setTimeout(() => {
+                        this.service.updateCharacteristic(Characteristic.On, false);
+                    }, 500);
+                    resetTimer.unref();
+                }
+                return;
+            }
+            this.client.setOutputLevel(this.output.integrationId, on ? 100 : 0);
+        });
+    }
+    configureFan(displayName) {
+        const { Characteristic } = this.platform;
+        this.setDisplayNames(this.service, displayName);
+        this.service
+            .getCharacteristic(Characteristic.On)
+            .onGet(() => (this.client.outputLevels.get(this.output.integrationId) ?? 0) > 0)
+            .onSet((value) => {
+            const on = Boolean(value);
+            const current = this.client.outputLevels.get(this.output.integrationId) ?? 0;
+            this.client.setOutputLevel(this.output.integrationId, on ? (current > 0 ? current : 100) : 0);
+        });
+        this.service
+            .getCharacteristic(Characteristic.RotationSpeed)
+            .onGet(() => Math.round(this.client.outputLevels.get(this.output.integrationId) ?? 0))
+            .onSet((value) => {
+            const speed = Math.min(100, Math.max(0, Math.round(Number(value))));
+            this.client.setOutputLevel(this.output.integrationId, speed);
+        });
+    }
+    configureShade(displayName) {
+        const { Characteristic } = this.platform;
+        this.setDisplayNames(this.service, displayName);
+        this.service
+            .getCharacteristic(Characteristic.CurrentPosition)
+            .onGet(() => Math.round(this.client.outputLevels.get(this.output.integrationId) ?? 0));
+        this.service
+            .getCharacteristic(Characteristic.TargetPosition)
+            .onGet(() => Math.round(this.targetLevel))
+            .onSet((value) => {
+            const pos = Math.min(100, Math.max(0, Math.round(Number(value))));
+            this.targetLevel = pos;
+            this.client.setOutputLevel(this.output.integrationId, pos);
+        });
+        this.service
+            .getCharacteristic(Characteristic.PositionState)
+            .onGet(() => Characteristic.PositionState.STOPPED);
+    }
+    pushLevelUpdate(level) {
+        const { Characteristic } = this.platform;
+        const rounded = Math.round(level);
+        if (this.output.category === 'shade') {
+            this.service.updateCharacteristic(Characteristic.CurrentPosition, rounded);
+            this.service.updateCharacteristic(Characteristic.TargetPosition, rounded);
+            this.service.updateCharacteristic(Characteristic.PositionState, Characteristic.PositionState.STOPPED);
+        }
+        else if (this.output.category === 'fan') {
+            this.service.updateCharacteristic(Characteristic.On, rounded > 0);
+            this.service.updateCharacteristic(Characteristic.RotationSpeed, rounded);
+        }
+        else if (this.output.category === 'dimmer') {
+            this.service.updateCharacteristic(Characteristic.On, rounded > 0);
+            this.service.updateCharacteristic(Characteristic.Brightness, rounded);
+        }
+        else {
+            this.service.updateCharacteristic(Characteristic.On, rounded > 0);
+        }
+    }
+}
+exports.HomeWorksOutputAccessory = HomeWorksOutputAccessory;
+/**
+ * Exposes a HomeWorks QS Phantom (or physical) Keypad button as a HomeKit Switch tile.
+ * Pressing ON triggers LIP `#DEVICE,<id>,<btn>,3` + `#DEVICE,<id>,<btn>,4`.
+ * When an LED component is paired, `On` reflects live LED state; otherwise it auto-resets to OFF.
+ */
+class HomeWorksButtonAccessory {
+    platform;
+    accessory;
+    client;
+    device;
+    button;
+    service;
+    constructor(platform, accessory, client, device, button) {
+        this.platform = platform;
+        this.accessory = accessory;
+        this.client = client;
+        this.device = device;
+        this.button = button;
+        const { Service, Characteristic } = this.platform;
+        const displayName = sanitizeHomeKitName(button.displayName, `${device.name} Button ${button.componentNumber}`);
+        const infoService = this.accessory.getService(Service.AccessoryInformation);
+        infoService
+            .setCharacteristic(Characteristic.Name, displayName)
+            .setCharacteristic(Characteristic.Manufacturer, 'Lutron')
+            .setCharacteristic(Characteristic.Model, device.isPhantom ? 'HomeWorks QS Phantom Button' : `HomeWorks QS (${device.deviceType})`)
+            .setCharacteristic(Characteristic.SerialNumber, `HWQS-DEV-${device.integrationId}-BTN-${button.componentNumber}`)
+            .setCharacteristic(Characteristic.FirmwareRevision, settings_1.PLUGIN_VERSION);
+        this.service =
+            this.accessory.getService(Service.Switch) ||
+                this.accessory.addService(Service.Switch, displayName);
+        this.service.displayName = displayName;
+        this.service.setCharacteristic(Characteristic.Name, displayName);
+        if (!this.service.testCharacteristic(Characteristic.ConfiguredName)) {
+            this.service.addOptionalCharacteristic(Characteristic.ConfiguredName);
+        }
+        this.service.setCharacteristic(Characteristic.ConfiguredName, displayName);
+        const ledComp = button.ledComponentNumber;
+        this.service
+            .getCharacteristic(Characteristic.On)
+            .onGet(() => {
+            if (ledComp !== undefined) {
+                return (this.client.ledStates.get(`${this.device.integrationId}:${ledComp}`) ?? 0) > 0;
+            }
+            return false;
+        })
+            .onSet((value) => {
+            const on = Boolean(value);
+            if (on || ledComp !== undefined) {
+                this.client.triggerButton(this.device.integrationId, this.button.componentNumber);
+            }
+            if (ledComp === undefined) {
+                const timer = setTimeout(() => {
+                    this.service.updateCharacteristic(Characteristic.On, false);
+                }, 350);
+                timer.unref();
+            }
+        });
+        if (ledComp !== undefined) {
+            this.client.on('ledState', (deviceId, component, state) => {
+                if (deviceId === this.device.integrationId && component === ledComp) {
+                    this.service.updateCharacteristic(Characteristic.On, state > 0);
+                }
+            });
+        }
+    }
+}
+exports.HomeWorksButtonAccessory = HomeWorksButtonAccessory;
+//# sourceMappingURL=platformAccessory.js.map

@@ -1,0 +1,246 @@
+<style>
+  .hw-ui { font-family: inherit; font-size: 0.9rem; }
+  .hw-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.75rem; }
+  .hw-list { display: flex; flex-direction: column; gap: 0.45rem; }
+  .hw-card { border: 1px solid rgba(128, 128, 128, 0.28); border-radius: 0.45rem; overflow: hidden; background: rgba(128, 128, 128, 0.04); }
+  .hw-card.hw-invalid { border-color: #dc3545; }
+  .hw-header { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.55rem 0.75rem; cursor: pointer; user-select: none; background: rgba(128, 128, 128, 0.07); }
+  .hw-header:hover { background: rgba(128, 128, 128, 0.14); }
+  .hw-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; min-width: 0; flex: 1 1 auto; }
+  .hw-chevron { display: inline-block; width: 1rem; text-align: center; transition: transform 0.15s ease; }
+  .hw-chevron.hw-open { transform: rotate(90deg); }
+  .hw-badge { font-size: 0.75rem; font-weight: 600; padding: 0.15rem 0.45rem; border-radius: 0.3rem; background: rgba(128, 128, 128, 0.2); }
+  .hw-host { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 0.82rem; opacity: 0.85; }
+  .hw-body { padding: 0.85rem; border-top: 1px solid rgba(128, 128, 128, 0.2); }
+  .hw-label { font-size: 0.78rem; font-weight: 600; margin-bottom: 0.2rem; display: block; }
+  .hw-help { font-size: 0.73rem; opacity: 0.75; margin-top: 0.15rem; }
+</style>
+
+<div class="hw-ui">
+  <div class="row g-2 align-items-end mb-3">
+    <div class="col-sm-6 col-md-5">
+      <label class="hw-label" for="hw-platform-name">Platform Name</label>
+      <input type="text" id="hw-platform-name" class="form-control form-control-sm" placeholder="HomeWorks QS" />
+    </div>
+    <div class="col-sm-6 col-md-7">
+      <div class="hw-help">
+        Auto-discovers Areas, Outputs, and Phantom Keypads from <code>/DbXmlInfo.xml</code> and connects via LIP Telnet.
+      </div>
+    </div>
+  </div>
+
+  <div id="hw-alert" class="alert alert-danger py-2 px-3 mb-2 d-none" style="font-size: 0.82rem;"></div>
+
+  <div class="hw-toolbar">
+    <div class="d-flex align-items-center gap-2">
+      <strong>HomeWorks QS Processors</strong>
+      <span id="hw-count" class="badge bg-secondary">0</span>
+    </div>
+    <div class="d-flex gap-2">
+      <button type="button" id="hw-expand-all" class="btn btn-outline-secondary btn-sm">Expand All</button>
+      <button type="button" id="hw-collapse-all" class="btn btn-outline-secondary btn-sm">Collapse All</button>
+      <button type="button" id="hw-add" class="btn btn-primary btn-sm">+ Add Processor</button>
+    </div>
+  </div>
+
+  <div id="hw-list" class="hw-list"></div>
+</div>
+
+<script>
+(function () {
+  let platformConfig = { platform: 'HomeWorksQS', name: 'HomeWorks QS', processors: [] };
+  const keys = new WeakMap();
+  let nextKey = 1;
+  const expanded = new Set();
+  let initialized = false;
+
+  function keyFor(obj) {
+    let k = keys.get(obj);
+    if (!k) {
+      k = 'proc-' + (nextKey++);
+      keys.set(obj, k);
+    }
+    return k;
+  }
+
+  function isValidHost(h) {
+    if (typeof h !== 'string' || !h.trim()) return false;
+    const t = h.trim();
+    if (/^[0-9.]+$/.test(t)) {
+      const parts = t.split('.');
+      if (parts.length !== 4) return false;
+      return parts.every((p) => p !== '' && !(p.length > 1 && p.startsWith('0')) && Number(p) >= 0 && Number(p) <= 255);
+    }
+    return /^(([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9-]*[a-zA-Z0-9])\.)*([A-Za-z]|[A-Za-z][A-Za-z0-9-]*[A-Za-z0-9])$/.test(t);
+  }
+
+  function validateAndSync() {
+    const alertEl = document.getElementById('hw-alert');
+    const bad = (platformConfig.processors || []).filter((p) => !isValidHost(p.host));
+    if (bad.length > 0) {
+      alertEl.textContent = 'Each processor requires a valid 4-octet IPv4 address or hostname.';
+      alertEl.classList.remove('d-none');
+      window.homebridge?.disableSaveButton?.();
+    } else {
+      alertEl.classList.add('d-none');
+      window.homebridge?.enableSaveButton?.();
+    }
+    if (window.homebridge?.updatePluginConfig) {
+      window.homebridge.updatePluginConfig([platformConfig]);
+    }
+  }
+
+  function render() {
+    const listEl = document.getElementById('hw-list');
+    const countEl = document.getElementById('hw-count');
+    const procs = Array.isArray(platformConfig.processors) ? platformConfig.processors : [];
+    countEl.textContent = String(procs.length);
+    listEl.innerHTML = '';
+
+    procs.forEach((proc, idx) => {
+      const k = keyFor(proc);
+      const isOpen = expanded.has(k);
+      const valid = isValidHost(proc.host);
+
+      const card = document.createElement('div');
+      card.className = 'hw-card' + (valid ? '' : ' hw-invalid');
+
+      const header = document.createElement('div');
+      header.className = 'hw-header';
+      header.innerHTML =
+        '<div class="hw-summary">' +
+          '<span class="hw-chevron ' + (isOpen ? 'hw-open' : '') + '">&#9656;</span>' +
+          '<span class="hw-badge">#' + (idx + 1) + '</span>' +
+          '<strong></strong>' +
+          '<span class="hw-host"></span>' +
+        '</div>' +
+        '<button type="button" class="btn btn-outline-danger btn-sm">✕</button>';
+
+      header.querySelector('strong').textContent = proc.name || ('Processor ' + (idx + 1));
+      header.querySelector('.hw-host').textContent = (proc.host || 'No IP') + ':' + (proc.port || 23);
+      header.querySelector('button').addEventListener('click', (e) => {
+        e.stopPropagation();
+        procs.splice(idx, 1);
+        expanded.delete(k);
+        render();
+        validateAndSync();
+      });
+      header.addEventListener('click', () => {
+        if (expanded.has(k)) expanded.delete(k);
+        else expanded.add(k);
+        render();
+      });
+      card.appendChild(header);
+
+      if (isOpen) {
+        const body = document.createElement('div');
+        body.className = 'hw-body';
+        body.innerHTML =
+          '<div class="row g-2 mb-2">' +
+            '<div class="col-md-4"><label class="hw-label">Name</label><input type="text" class="form-control form-control-sm" data-f="name" /></div>' +
+            '<div class="col-md-4"><label class="hw-label">IP / Hostname</label><input type="text" class="form-control form-control-sm" data-f="host" /></div>' +
+            '<div class="col-md-2"><label class="hw-label">LIP Port</label><input type="number" min="1" max="65535" class="form-control form-control-sm" data-f="port" /></div>' +
+            '<div class="col-md-2"><label class="hw-label">HTTP Port</label><input type="number" min="1" max="65535" class="form-control form-control-sm" data-f="httpPort" /></div>' +
+          '</div>' +
+          '<div class="row g-2 mb-2">' +
+            '<div class="col-md-3"><label class="hw-label">Username</label><input type="text" class="form-control form-control-sm" data-f="username" /></div>' +
+            '<div class="col-md-3"><label class="hw-label">Password</label><input type="password" class="form-control form-control-sm" data-f="password" /></div>' +
+            '<div class="col-md-3"><label class="hw-label">Include Areas (comma-sep)</label><input type="text" class="form-control form-control-sm" data-f="includeAreas" placeholder="All areas" /></div>' +
+            '<div class="col-md-3"><label class="hw-label">Exclude Areas (comma-sep)</label><input type="text" class="form-control form-control-sm" data-f="excludeAreas" placeholder="None" /></div>' +
+          '</div>' +
+          '<div class="d-flex flex-wrap gap-3 mt-2">' +
+            '<label class="form-check-label"><input type="checkbox" class="form-check-input me-1" data-f="exposeOutputs" /> Expose Lights/Shades/Fans</label>' +
+            '<label class="form-check-label"><input type="checkbox" class="form-check-input me-1" data-f="exposePhantomButtons" /> Expose Phantom Buttons</label>' +
+            '<label class="form-check-label"><input type="checkbox" class="form-check-input me-1" data-f="exposePhysicalKeypads" /> Expose Physical Keypads</label>' +
+          '</div>';
+
+        const bind = (sel, prop, transform) => {
+          const el = body.querySelector(sel);
+          if (el.type === 'checkbox') {
+            el.checked = prop === 'exposePhysicalKeypads' ? proc[prop] === true : proc[prop] !== false;
+            el.addEventListener('change', () => { proc[prop] = el.checked; validateAndSync(); });
+          } else {
+            const val = proc[prop];
+            el.value = Array.isArray(val) ? val.join(', ') : (val ?? '');
+            el.addEventListener('input', () => {
+              proc[prop] = transform ? transform(el.value) : el.value;
+              header.querySelector('strong').textContent = proc.name || ('Processor ' + (idx + 1));
+              header.querySelector('.hw-host').textContent = (proc.host || 'No IP') + ':' + (proc.port || 23);
+              card.className = 'hw-card' + (isValidHost(proc.host) ? '' : ' hw-invalid');
+              validateAndSync();
+            });
+          }
+        };
+
+        bind('[data-f="name"]', 'name');
+        bind('[data-f="host"]', 'host', (v) => v.trim());
+        bind('[data-f="port"]', 'port', (v) => Number(v) || 23);
+        bind('[data-f="httpPort"]', 'httpPort', (v) => Number(v) || 80);
+        bind('[data-f="username"]', 'username');
+        bind('[data-f="password"]', 'password');
+        bind('[data-f="includeAreas"]', 'includeAreas', (v) => v.split(',').map((s) => s.trim()).filter(Boolean));
+        bind('[data-f="excludeAreas"]', 'excludeAreas', (v) => v.split(',').map((s) => s.trim()).filter(Boolean));
+        bind('[data-f="exposeOutputs"]', 'exposeOutputs');
+        bind('[data-f="exposePhantomButtons"]', 'exposePhantomButtons');
+        bind('[data-f="exposePhysicalKeypads"]', 'exposePhysicalKeypads');
+
+        card.appendChild(body);
+      }
+
+      listEl.appendChild(card);
+    });
+  }
+
+  async function init() {
+    if (initialized) return;
+    initialized = true;
+    if (window.homebridge?.getPluginConfig) {
+      const blocks = await window.homebridge.getPluginConfig();
+      if (Array.isArray(blocks) && blocks[0]) platformConfig = blocks[0];
+    }
+    platformConfig.platform = platformConfig.platform || 'HomeWorksQS';
+    platformConfig.name = platformConfig.name || 'HomeWorks QS';
+    if (!Array.isArray(platformConfig.processors)) platformConfig.processors = [];
+
+    const nameEl = document.getElementById('hw-platform-name');
+    nameEl.value = platformConfig.name;
+    nameEl.addEventListener('input', () => { platformConfig.name = nameEl.value.trim() || 'HomeWorks QS'; validateAndSync(); });
+
+    document.getElementById('hw-add').addEventListener('click', () => {
+      const proc = {
+        name: 'HomeWorks QS ' + (platformConfig.processors.length + 1),
+        host: '',
+        port: 23,
+        httpPort: 80,
+        username: 'lutron',
+        password: 'lutron',
+        exposeOutputs: true,
+        exposePhantomButtons: true,
+        exposePhysicalKeypads: false,
+      };
+      platformConfig.processors.push(proc);
+      expanded.add(keyFor(proc));
+      render();
+      validateAndSync();
+    });
+    document.getElementById('hw-expand-all').addEventListener('click', () => {
+      platformConfig.processors.forEach((p) => expanded.add(keyFor(p)));
+      render();
+    });
+    document.getElementById('hw-collapse-all').addEventListener('click', () => {
+      expanded.clear();
+      render();
+    });
+
+    render();
+    validateAndSync();
+  }
+
+  if (window.homebridge?.addEventListener) {
+    window.homebridge.addEventListener('ready', init);
+    setTimeout(init, 120);
+  } else {
+    init();
+  }
+})();
+</script>

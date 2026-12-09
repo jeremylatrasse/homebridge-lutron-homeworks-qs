@@ -1,0 +1,81 @@
+name: Test, Tag, Release & Publish on Push
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  release:
+    if: "github.event_name == 'workflow_dispatch' || (!startsWith(github.event.head_commit.message, 'chore(release):') && !contains(github.event.head_commit.message, '[skip ci]'))"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+
+      - name: Install devDependencies & Run Tests
+        run: |
+          npm ci
+          npm test
+
+      - name: Create or update vX.Y.Z git tag matching package.json
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          VERSION=$(node -p "require('./package.json').version")
+          git tag -f "v${VERSION}"
+          git push origin -f "refs/tags/v${VERSION}"
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          TAG="v${VERSION}"
+          NOTES_FILE=$(mktemp)
+          node -e '
+            const fs = require("fs");
+            const ver = process.argv[1];
+            let body = `Release ${ver}`;
+            if (fs.existsSync("CHANGELOG.md")) {
+              const md = fs.readFileSync("CHANGELOG.md", "utf8");
+              const escaped = ver.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+              const re = new RegExp(`^##\\s+\\[${escaped}\\][^\\n]*\\n([\\s\\S]*?)(?=^##\\s+\\[|$)`, "m");
+              const match = md.match(re);
+              if (match && match[1].trim()) body = match[1].trim();
+            }
+            fs.writeFileSync(process.argv[2], body + "\n", "utf8");
+          ' "$VERSION" "$NOTES_FILE"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TAG" --notes-file "$NOTES_FILE"
+          else
+            gh release create "$TAG" --title "$TAG" --notes-file "$NOTES_FILE"
+          fi
+
+      - name: Publish to npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          PKG_NAME=$(node -p "require('./package.json').name")
+          PKG_VERSION=$(node -p "require('./package.json').version")
+          PUBLISHED_VER=$(npm view "${PKG_NAME}@${PKG_VERSION}" version 2>/dev/null | tr -d '[:space:]' || true)
+          if [ "$PUBLISHED_VER" = "$PKG_VERSION" ]; then
+            exit 0
+          fi
+          if [ -n "$NODE_AUTH_TOKEN" ]; then
+            printf "//registry.npmjs.org/:_authToken=%s\n" "$NODE_AUTH_TOKEN" > ~/.npmrc
+          fi
+          npm publish --access public

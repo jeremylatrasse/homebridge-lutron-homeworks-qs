@@ -1,0 +1,11 @@
+node_modules/
+*.log
+npm-debug.log*
+*.tsbuildinfo
+.DS_Store
+.vscode/
+.idea/
+*.xcodeproj/
+*.pbxproj
+*.xcworkspace/
+DerivedData/

@@ -1,0 +1,96 @@
+{
+  "pluginAlias": "HomeWorksQS",
+  "pluginType": "platform",
+  "singular": true,
+  "customUi": true,
+  "strictValidation": true,
+  "fixArrays": true,
+  "headerDisplay": "Lutron HomeWorks QS Plugin for Homebridge (Auto-Discovery via DbXmlInfo.xml + LIP Telnet Port 23)",
+  "footerDisplay": "Exposes HomeWorks QS Lights, Shades, Fans, Switches, and Phantom Keypad Buttons to Apple Home.",
+  "schema": {
+    "type": "object",
+    "required": ["name"],
+    "properties": {
+      "name": {
+        "title": "Platform Name",
+        "type": "string",
+        "default": "HomeWorks QS"
+      },
+      "processors": {
+        "title": "HomeWorks QS Processors",
+        "type": "array",
+        "items": {
+          "title": "Processor",
+          "type": "object",
+          "expandable": true,
+          "expanded": false,
+          "required": ["host"],
+          "properties": {
+            "name": {
+              "title": "Processor Name",
+              "type": "string",
+              "default": "HomeWorks QS"
+            },
+            "host": {
+              "title": "IP Address / Hostname",
+              "type": "string",
+              "placeholder": "172.16.1.81",
+              "pattern": "^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(\\.(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])){3}|(([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9\\-]*[a-zA-Z0-9])\\.)*([A-Za-z]|[A-Za-z][A-Za-z0-9\\-]*[A-Za-z0-9]))$"
+            },
+            "port": {
+              "title": "LIP Telnet Port",
+              "type": "integer",
+              "default": 23,
+              "minimum": 1,
+              "maximum": 65535,
+              "x-schema-form": { "type": "number" }
+            },
+            "httpPort": {
+              "title": "XML HTTP Port",
+              "type": "integer",
+              "default": 80,
+              "minimum": 1,
+              "maximum": 65535,
+              "x-schema-form": { "type": "number" }
+            },
+            "username": {
+              "title": "Integration Username",
+              "type": "string",
+              "default": "lutron"
+            },
+            "password": {
+              "title": "Integration Password",
+              "type": "string",
+              "default": "lutron"
+            },
+            "exposeOutputs": {
+              "title": "Expose Lights, Shades, Fans & Switches",
+              "type": "boolean",
+              "default": true
+            },
+            "exposePhantomButtons": {
+              "title": "Expose Phantom Keypad Buttons",
+              "type": "boolean",
+              "default": true
+            },
+            "exposePhysicalKeypads": {
+              "title": "Expose Physical Wall Keypad Buttons",
+              "type": "boolean",
+              "default": false
+            },
+            "includeAreas": {
+              "title": "Include Areas (Optional)",
+              "type": "array",
+              "items": { "type": "string" }
+            },
+            "excludeAreas": {
+              "title": "Exclude Areas (Optional)",
+              "type": "array",
+              "items": { "type": "string" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

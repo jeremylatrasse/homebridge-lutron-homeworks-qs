@@ -1,0 +1,221 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.HomeWorksQsPlatform = void 0;
+exports.normalizePlatformConfig = normalizePlatformConfig;
+exports.shouldIncludeArea = shouldIncludeArea;
+const lipClient_1 = require("./lipClient");
+const platformAccessory_1 = require("./platformAccessory");
+const settings_1 = require("./settings");
+function parseIntOption(value, fallback, min, max) {
+    if (typeof value === 'number' && Number.isFinite(value)) {
+        return Math.min(max, Math.max(min, Math.round(value)));
+    }
+    if (typeof value === 'string' && value.trim() !== '') {
+        const n = Number(value.trim());
+        if (Number.isFinite(n)) {
+            return Math.min(max, Math.max(min, Math.round(n)));
+        }
+    }
+    return fallback;
+}
+function normalizeStringList(value) {
+    if (Array.isArray(value)) {
+        return value.filter((v) => typeof v === 'string').map((v) => v.trim()).filter(Boolean);
+    }
+    if (typeof value === 'string') {
+        return value.split(',').map((v) => v.trim()).filter(Boolean);
+    }
+    return [];
+}
+function normalizePlatformConfig(config) {
+    const safe = config && typeof config === 'object' ? config : { platform: settings_1.PLATFORM_NAME };
+    const name = typeof safe.name === 'string' && safe.name.trim() ? safe.name.trim() : 'HomeWorks QS';
+    const rawList = Array.isArray(safe.processors) ? safe.processors : [];
+    const processors = [];
+    for (const [idx, entry] of rawList.entries()) {
+        if (!entry || typeof entry !== 'object') {
+            continue;
+        }
+        const raw = entry;
+        processors.push({
+            name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : `HomeWorks Processor ${idx + 1}`,
+            host: typeof raw.host === 'string' ? raw.host.trim() : '',
+            port: parseIntOption(raw.port, settings_1.HOMEWORKS_DEFAULT_PORT, 1, 65535),
+            httpPort: parseIntOption(raw.httpPort, settings_1.HOMEWORKS_DEFAULT_HTTP_PORT, 1, 65535),
+            username: typeof raw.username === 'string' && raw.username.trim() ? raw.username.trim() : 'lutron',
+            password: typeof raw.password === 'string' && raw.password.length > 0 ? raw.password : 'lutron',
+            exposeOutputs: raw.exposeOutputs !== false,
+            exposePhantomButtons: raw.exposePhantomButtons !== false,
+            exposePhysicalKeypads: raw.exposePhysicalKeypads === true,
+            includeAreas: normalizeStringList(raw.includeAreas),
+            excludeAreas: normalizeStringList(raw.excludeAreas),
+        });
+    }
+    return { name, processors };
+}
+function shouldIncludeArea(areaPath, includeAreas, excludeAreas) {
+    const lower = areaPath.toLowerCase();
+    if (excludeAreas.length > 0 && excludeAreas.some((ex) => lower.includes(ex.toLowerCase()))) {
+        return false;
+    }
+    if (includeAreas.length > 0) {
+        return includeAreas.some((inc) => lower.includes(inc.toLowerCase()));
+    }
+    return true;
+}
+class HomeWorksQsPlatform {
+    log;
+    config;
+    api;
+    Service;
+    Characteristic;
+    accessories = [];
+    clients = [];
+    normalizedConfig;
+    registeredPlatformName;
+    constructor(log, config, api) {
+        this.log = log;
+        this.config = config;
+        this.api = api;
+        this.Service = this.api.hap.Service;
+        this.Characteristic = this.api.hap.Characteristic;
+        this.normalizedConfig = normalizePlatformConfig(this.config);
+        this.registeredPlatformName = this.config?.platform
+            ? String(this.config.platform).split('.').pop() || settings_1.PLATFORM_NAME
+            : settings_1.PLATFORM_NAME;
+        this.log.info(`Initializing HomeWorks QS Platform v${settings_1.PLUGIN_VERSION}: "${this.normalizedConfig.name}"`);
+        this.api.on('didFinishLaunching', () => {
+            void this.discoverDevices();
+        });
+        this.api.on('shutdown', () => {
+            for (const client of this.clients) {
+                client.stop();
+            }
+        });
+    }
+    configureAccessory(accessory) {
+        this.log.info('Loading accessory from cache:', accessory.displayName);
+        this.accessories.push(accessory);
+    }
+    async discoverDevices() {
+        if (typeof this.api.isHapEnabled === 'function' && !this.api.isHapEnabled()) {
+            this.log.warn('HAP is disabled on this Homebridge bridge — HomeWorksQS publishes bridged HAP accessories and requires HAP to be enabled.');
+            return;
+        }
+        if (typeof this.api.isHapExternalsOnly === 'function' && this.api.isHapExternalsOnly()) {
+            this.log.warn('This Homebridge bridge is configured in HAP externalsOnly mode — bridged HomeWorksQS accessories will not be published.');
+            return;
+        }
+        const { processors } = this.normalizedConfig;
+        if (processors.length === 0) {
+            this.log.warn('No HomeWorks QS processors configured.');
+            return;
+        }
+        const activeUUIDs = new Set();
+        for (const [idx, proc] of processors.entries()) {
+            if (!proc.host) {
+                this.log.warn(`Processor #${idx + 1} (${proc.name}) is missing host/IP. Skipping.`);
+                continue;
+            }
+            const validation = (0, lipClient_1.validateHomeWorksHost)(proc.host);
+            if (!validation.valid) {
+                this.log.error(`Processor #${idx + 1} (${proc.name}): ${validation.reason} Skipping.`);
+                continue;
+            }
+            let db;
+            try {
+                db = await (0, lipClient_1.fetchHomeWorksDatabase)({
+                    host: proc.host,
+                    httpPort: proc.httpPort,
+                    username: proc.username,
+                    password: proc.password,
+                });
+                this.log.info(`[${proc.name}] Loaded DbXmlInfo.xml (${db.projectName}): ${db.areas.length} areas, ${db.outputs.length} outputs, ${db.devices.length} devices.`);
+            }
+            catch (err) {
+                const msg = err instanceof Error ? err.message : String(err);
+                this.log.error(`[${proc.name}] Failed to fetch DbXmlInfo.xml from ${proc.host}:${proc.httpPort}: ${msg}`);
+                continue;
+            }
+            const client = new lipClient_1.HomeWorksLipClient({
+                host: proc.host,
+                port: proc.port,
+                httpPort: proc.httpPort,
+                username: proc.username,
+                password: proc.password,
+            }, this.log);
+            this.clients.push(client);
+            const includeAreas = proc.includeAreas || [];
+            const excludeAreas = proc.excludeAreas || [];
+            const outputsToExpose = proc.exposeOutputs
+                ? db.outputs.filter((o) => shouldIncludeArea(o.areaPath, includeAreas, excludeAreas))
+                : [];
+            const devicesToExpose = db.devices.filter((d) => {
+                if (d.buttons.length === 0) {
+                    return false;
+                }
+                if (d.isPhantom) {
+                    return proc.exposePhantomButtons !== false;
+                }
+                return proc.exposePhysicalKeypads === true && shouldIncludeArea(d.areaPath, includeAreas, excludeAreas);
+            });
+            const processorKey = proc.host.toLowerCase();
+            for (const output of outputsToExpose) {
+                const uuid = this.api.hap.uuid.generate(`homeworks-qs:${processorKey}:output:${output.integrationId}`);
+                activeUUIDs.add(uuid);
+                const displayName = (0, platformAccessory_1.sanitizeHomeKitName)(output.name, `Output ${output.integrationId}`);
+                const existing = this.accessories.find((a) => a.UUID === uuid);
+                if (existing) {
+                    existing.displayName = displayName;
+                    new platformAccessory_1.HomeWorksOutputAccessory(this, existing, client, output);
+                    this.api.updatePlatformAccessories([existing]);
+                }
+                else {
+                    const acc = new this.api.platformAccessory(displayName, uuid);
+                    new platformAccessory_1.HomeWorksOutputAccessory(this, acc, client, output);
+                    this.api.registerPlatformAccessories(settings_1.PLUGIN_NAME, this.registeredPlatformName, [acc]);
+                    this.accessories.push(acc);
+                }
+            }
+            for (const device of devicesToExpose) {
+                for (const button of device.buttons) {
+                    const uuid = this.api.hap.uuid.generate(`homeworks-qs:${processorKey}:device:${device.integrationId}:btn:${button.componentNumber}`);
+                    activeUUIDs.add(uuid);
+                    const displayName = (0, platformAccessory_1.sanitizeHomeKitName)(button.displayName, `${device.name} Button ${button.componentNumber}`);
+                    const existing = this.accessories.find((a) => a.UUID === uuid);
+                    if (existing) {
+                        existing.displayName = displayName;
+                        new platformAccessory_1.HomeWorksButtonAccessory(this, existing, client, device, button);
+                        this.api.updatePlatformAccessories([existing]);
+                    }
+                    else {
+                        const acc = new this.api.platformAccessory(displayName, uuid);
+                        new platformAccessory_1.HomeWorksButtonAccessory(this, acc, client, device, button);
+                        this.api.registerPlatformAccessories(settings_1.PLUGIN_NAME, this.registeredPlatformName, [acc]);
+                        this.accessories.push(acc);
+                    }
+                }
+            }
+            client.on('ready', () => {
+                for (const output of outputsToExpose) {
+                    client.queryOutputLevel(output.integrationId);
+                }
+                for (const device of devicesToExpose) {
+                    for (const btn of device.buttons) {
+                        if (btn.ledComponentNumber !== undefined) {
+                            client.queryLedState(device.integrationId, btn.ledComponentNumber);
+                        }
+                    }
+                }
+            });
+            client.start();
+        }
+        const stale = this.accessories.filter((acc) => !activeUUIDs.has(acc.UUID));
+        if (stale.length > 0 && activeUUIDs.size > 0) {
+            this.log.info(`Cleaning up ${stale.length} stale HomeWorks QS accessory/accessories from cache.`);
+            this.api.unregisterPlatformAccessories(settings_1.PLUGIN_NAME, this.registeredPlatformName, stale);
+        }
+    }
+}
+exports.HomeWorksQsPlatform = HomeWorksQsPlatform;
+//# sourceMappingURL=platform.js.map

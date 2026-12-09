@@ -1,0 +1,34 @@
+import type { API, Characteristic, DynamicPlatformPlugin, Logger, PlatformAccessory, PlatformConfig, Service } from 'homebridge';
+export interface HomeWorksProcessorConfig {
+    name: string;
+    host: string;
+    port?: number;
+    httpPort?: number;
+    username?: string;
+    password?: string;
+    exposeOutputs?: boolean;
+    exposePhantomButtons?: boolean;
+    exposePhysicalKeypads?: boolean;
+    includeAreas?: string[];
+    excludeAreas?: string[];
+}
+export interface NormalizedHomeWorksPlatformConfig {
+    name: string;
+    processors: HomeWorksProcessorConfig[];
+}
+export declare function normalizePlatformConfig(config: PlatformConfig | undefined): NormalizedHomeWorksPlatformConfig;
+export declare function shouldIncludeArea(areaPath: string, includeAreas: string[], excludeAreas: string[]): boolean;
+export declare class HomeWorksQsPlatform implements DynamicPlatformPlugin {
+    readonly log: Logger;
+    readonly config: PlatformConfig;
+    readonly api: API;
+    readonly Service: typeof Service;
+    readonly Characteristic: typeof Characteristic;
+    readonly accessories: PlatformAccessory[];
+    private readonly clients;
+    private readonly normalizedConfig;
+    private readonly registeredPlatformName;
+    constructor(log: Logger, config: PlatformConfig, api: API);
+    configureAccessory(accessory: PlatformAccessory): void;
+    discoverDevices(): Promise<void>;
+}
