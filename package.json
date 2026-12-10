@@ -1,6 +1,6 @@
 {
   "name": "homebridge-lutron-homeworks-qs",
-  "version": "0.0.14",
+  "version": "0.0.15",
   "description": "Homebridge dynamic platform plugin for Lutron HomeWorks QS processors via DbXmlInfo.xml auto-discovery and LIP (Telnet Port 23), with full support for Phantom keypads, lights, shades, fans, and switches.",
   "license": "Apache-2.0",
   "repository": {
