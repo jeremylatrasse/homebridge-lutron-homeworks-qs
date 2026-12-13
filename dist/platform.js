@@ -173,7 +173,10 @@ class HomeWorksQsPlatform {
             : settings_1.PLATFORM_NAME;
         this.log.info(`Initializing HomeWorks QS Platform v${settings_1.PLUGIN_VERSION}: "${this.normalizedConfig.name}"`);
         this.api.on('didFinishLaunching', () => {
-            void this.discoverDevices();
+            this.discoverDevices().catch((err) => {
+                const msg = err instanceof Error ? err.message : String(err);
+                this.log.error(`Unexpected error during device discovery: ${msg}`);
+            });
         });
         this.api.on('shutdown', () => {
             for (const client of this.clients) {
@@ -238,14 +241,22 @@ class HomeWorksQsPlatform {
                 this.log.error(`[${proc.name}] Failed to fetch DbXmlInfo.xml from ${proc.host}:${proc.httpPort}: ${msg}`);
                 continue;
             }
-            const client = new lipClient_1.HomeWorksLipClient({
-                host: proc.host,
-                backupHost: proc.backupHost,
-                port: proc.port,
-                httpPort: proc.httpPort,
-                username: proc.username,
-                password: proc.password,
-            }, this.log);
+            let client;
+            try {
+                client = new lipClient_1.HomeWorksLipClient({
+                    host: proc.host,
+                    backupHost: proc.backupHost,
+                    port: proc.port,
+                    httpPort: proc.httpPort,
+                    username: proc.username,
+                    password: proc.password,
+                }, this.log);
+            }
+            catch (err) {
+                const msg = err instanceof Error ? err.message : String(err);
+                this.log.error(`[${proc.name}] Failed to initialize LIP client: ${msg}`);
+                continue;
+            }
             this.clients.push(client);
             const includeAreas = proc.includeAreas || [];
             const excludeAreas = proc.excludeAreas || [];

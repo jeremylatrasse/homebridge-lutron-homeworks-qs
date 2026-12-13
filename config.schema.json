@@ -119,8 +119,9 @@
               "type": "array",
               "items": {
                 "type": "object",
+                "required": ["integrationId"],
                 "properties": {
-                  "integrationId": { "title": "Integration ID", "type": "integer", "required": true },
+                  "integrationId": { "title": "Integration ID", "type": "integer" },
                   "customName": { "title": "Custom HomeKit Name", "type": "string" },
                   "hidden": { "title": "Hide from HomeKit", "type": "boolean", "default": false }
                 }

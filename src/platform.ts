@@ -267,7 +267,10 @@ export class HomeWorksQsPlatform implements DynamicPlatformPlugin {
     );
 
     this.api.on('didFinishLaunching', () => {
-      void this.discoverDevices();
+      this.discoverDevices().catch((err) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        this.log.error(`Unexpected error during device discovery: ${msg}`);
+      });
     });
 
     this.api.on('shutdown', () => {
@@ -345,17 +348,24 @@ export class HomeWorksQsPlatform implements DynamicPlatformPlugin {
         continue;
       }
 
-      const client = new HomeWorksLipClient(
-        {
-          host: proc.host,
-          backupHost: proc.backupHost,
-          port: proc.port,
-          httpPort: proc.httpPort,
-          username: proc.username,
-          password: proc.password,
-        },
-        this.log,
-      );
+      let client: HomeWorksLipClient;
+      try {
+        client = new HomeWorksLipClient(
+          {
+            host: proc.host,
+            backupHost: proc.backupHost,
+            port: proc.port,
+            httpPort: proc.httpPort,
+            username: proc.username,
+            password: proc.password,
+          },
+          this.log,
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        this.log.error(`[${proc.name}] Failed to initialize LIP client: ${msg}`);
+        continue;
+      }
       this.clients.push(client);
 
       const includeAreas = proc.includeAreas || [];

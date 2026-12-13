@@ -2,6 +2,42 @@
 
 All notable changes to `homebridge-lutron-homeworks-qs` are documented in this file.
 
+## [0.0.16] - 2026-12-13
+
+- **Homebridge Verified Readiness:** Added `LICENSE` (Apache-2.0), guarded `HomeWorksLipClient` initialization and `discoverDevices()` against invalid `backupHost` rejections, fixed `accessoryOverrides` `required` array in `config.schema.json`, updated `README.md` installation and configuration docs, and expanded CI testing to Node `22`, `24`, and `26`.
+
+## [0.0.15] - 2026-12-10
+
+- **npm OIDC Provenance & Workflow Alignment:** Added `repository`, `bugs`, and `homepage` metadata to `package.json` for npm OIDC provenance and aligned CI workflow actions to `v7`.
+
+## [0.0.14] - 2026-12-10
+
+- **CI Node 24 Compatibility:** Upgraded `actions/setup-node` in the release workflow for Node 24 runner compatibility.
+
+## [0.0.13] - 2026-12-10
+
+- **CI SHA-256 Git Checkout:** Fixed SHA-256 git checkout in the release workflow and upgraded `actions/checkout`.
+
+## [0.0.12] - 2026-12-09
+
+- **GarageDoor Debounce:** Debounced duplicate `GarageDoorOpener` `TargetDoorState` writes within 1 second to prevent an unintended immediate `STOP` command.
+
+## [0.0.11] - 2026-12-09
+
+- **Info-Level Trigger Logging:** Logged keypad/phantom button triggers and pulsed outputs at `info` level for clearer operational visibility.
+
+## [0.0.10] - 2026-12-09
+
+- **GarageDoor Keypad/Phantom Button Commands:** Added `#DEVICE` keypad/phantom button command support (`actionType: "button"` and `actionDeviceId`) for `GarageDoorOpener` accessories.
+
+## [0.0.9] - 2026-12-09
+
+- **GarageDoor Diagnostics:** Added detailed logging for `GarageDoorOpener` commands and sensor state transitions.
+
+## [0.0.8] - 2026-12-09
+
+- **Custom UI Garage Doors / Gates Section:** Added a dedicated Garage Doors / Gates configuration section to the custom Homebridge UI (`homebridge-ui/public/index.html`).
+
 ## [0.0.7] - 2026-12-09
 
 - **Garage Doors / Gates (`garageDoors`):** Combine separate Open, Close, and optional Stop `CCO_PULSED` outputs + a CCI or Keypad/Phantom LED sensor into a single HomeKit `GarageDoorOpener` accessory (`HomeWorksGarageDoorAccessory`), with tap-to-stop while moving and automatic hiding of the individual source switches.
