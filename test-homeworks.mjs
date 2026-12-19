@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { readdirSync, readFileSync } from 'node:fs';
+import * as http from 'node:http';
 import * as net from 'node:net';
 import {
+  fetchHomeWorksDatabase,
   HomeWorksLipClient,
   validateHomeWorksHost,
 } from './dist/lipClient.js';
@@ -323,5 +325,160 @@ console.log('  ✓ Mock LIP Telnet login, output query & Phantom button press/re
   assert.ok(hapWarnings.some((w) => w.includes('HAP is disabled')));
 }
 console.log('  ✓ Homebridge 2.5.1 & Node 26 compatibility checks');
+
+// 6. Command queue TTL, mid-stream HTTP abort, and multi-processor partial failure cleanup
+{
+  // 6a. Command queue drops expired commands while offline and rejects promise
+  const receivedAfterReconnect = [];
+  const unusedServer = net.createServer();
+  await new Promise((resolve) => unusedServer.listen(0, '127.0.0.1', resolve));
+  const deadPort = unusedServer.address().port;
+  await new Promise((resolve) => unusedServer.close(resolve));
+
+  const offlineLip = new HomeWorksLipClient(
+    { host: '127.0.0.1', port: deadPort, reconnectInterval: 60, connectTimeoutMs: 500 },
+    silentLog,
+  );
+  await assert.rejects(
+    offlineLip.sendRaw('#OUTPUT,10,1,100', { ttlMs: 80 }),
+    /timed out/i,
+  );
+
+  const lateServer = net.createServer((socket) => {
+    socket.write('login: ');
+    let buf = '';
+    socket.on('data', (chunk) => {
+      buf += chunk.toString('utf8');
+      if (buf.includes('lutron\r\n') && !buf.includes('LOGIN_SENT')) {
+        buf += 'LOGIN_SENT';
+        socket.write('password: ');
+        return;
+      }
+      if (buf.includes('LOGIN_SENT') && buf.split('lutron\r\n').length >= 3) {
+        if (!buf.includes('PROMPT_SENT')) {
+          buf += 'PROMPT_SENT';
+          socket.write('QNET> ');
+        } else {
+          receivedAfterReconnect.push(chunk.toString('utf8'));
+        }
+      }
+    });
+  });
+  await new Promise((resolve) => lateServer.listen(0, '127.0.0.1', resolve));
+  const latePort = lateServer.address().port;
+  const lateLip = new HomeWorksLipClient(
+    { host: '127.0.0.1', port: latePort, reconnectInterval: 1 },
+    silentLog,
+  );
+  await assert.rejects(lateLip.sendRaw('#OUTPUT,99,1,100', { ttlMs: 1 }), /timed out|expired/i);
+  lateLip.start();
+  await new Promise((resolve) => lateLip.once('ready', resolve));
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.strictEqual(receivedAfterReconnect.join('').includes('#OUTPUT,99,1,100'), false);
+  lateLip.stop();
+  offlineLip.stop();
+  await new Promise((resolve) => lateServer.close(resolve));
+
+  // 6b. fetchHomeWorksDatabase rejects when HTTP response aborts mid-download
+  const abortServer = http.createServer((_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/xml' });
+    res.write('<Project><Areas>');
+    setTimeout(() => res.destroy(), 20);
+  });
+  await new Promise((resolve) => abortServer.listen(0, '127.0.0.1', resolve));
+  const abortPort = abortServer.address().port;
+  await assert.rejects(
+    fetchHomeWorksDatabase({ host: '127.0.0.1', httpPort: abortPort, timeoutMs: 2000 }),
+    /aborted|closed|ECONNRESET|socket hang up/i,
+  );
+  await new Promise((resolve) => abortServer.close(resolve));
+
+  // 6c. Multi-processor partial failure only cleans up accessories for loaded processors
+  const dbXml = `<?xml version="1.0"?>
+    <Project ProjectName="Test">
+      <Areas>
+        <Area Name="Kitchen" IntegrationID="1">
+          <Outputs><Output Name="Island" IntegrationID="101" OutputType="INC" /></Outputs>
+        </Area>
+      </Areas>
+    </Project>`;
+  const okHttpServer = http.createServer((_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/xml' });
+    res.end(dbXml);
+  });
+  await new Promise((resolve) => okHttpServer.listen(0, '127.0.0.1', resolve));
+  const okHttpPort = okHttpServer.address().port;
+
+  const unregistered = [];
+  const registered = [];
+  const mockApi = Object.assign(new EventEmitter(), {
+    hap: {
+      Service: { Lightbulb: class {}, Switch: class {}, AccessoryInformation: class {} },
+      Characteristic: {
+        Name: 'Name', ConfiguredName: 'ConfiguredName', Manufacturer: 'Manufacturer',
+        Model: 'Model', SerialNumber: 'SerialNumber', FirmwareRevision: 'FirmwareRevision',
+        On: 'On', Brightness: 'Brightness',
+      },
+      HapStatusError: class extends Error {},
+      HAPStatus: { SERVICE_COMMUNICATION_FAILURE: -70402 },
+      uuid: { generate: (s) => s },
+    },
+    platformAccessory: class {
+      constructor(displayName, UUID) {
+        this.displayName = displayName;
+        this.UUID = UUID;
+        this.context = {};
+        this._services = new Map();
+        this.addService(mockApi.hap.Service.AccessoryInformation, displayName);
+      }
+      getService(t) { return this._services.get(t); }
+      addService(t, name) {
+        const svc = {
+          _vals: new Map(),
+          setCharacteristic(k, v) { this._vals.set(k, v); return this; },
+          updateCharacteristic(k, v) { this._vals.set(k, v); return this; },
+          testCharacteristic() { return true; },
+          addOptionalCharacteristic() {},
+          getCharacteristic() { return { onGet() { return this; }, onSet() { return this; }, setProps() { return this; } }; },
+        };
+        this._services.set(t, svc);
+        return svc;
+      }
+    },
+    updatePlatformAccessories: () => {},
+    registerPlatformAccessories: (_p, _n, accs) => registered.push(...accs),
+    unregisterPlatformAccessories: (_p, _n, accs) => unregistered.push(...accs),
+    isHapEnabled: () => true,
+    isHapExternalsOnly: () => false,
+  });
+
+  const platform = new HomeWorksQsPlatform(
+    silentLog,
+    {
+      platform: 'HomeWorksQS',
+      processors: [
+        { name: 'Proc1', host: '127.0.0.1', httpPort: okHttpPort, port: deadPort },
+        { name: 'Proc2', host: '127.0.0.2', httpPort: deadPort, port: deadPort },
+      ],
+    },
+    mockApi,
+  );
+  // Pre-seed one stale accessory for Proc1 (loaded) and one cached accessory for Proc2 (unreachable)
+  const proc1Stale = new mockApi.platformAccessory('Old Proc1 Light', 'homeworks-qs:127.0.0.1:output:999');
+  proc1Stale.context.processorKey = '127.0.0.1';
+  const proc2Cached = new mockApi.platformAccessory('Proc2 Light', 'homeworks-qs:127.0.0.2:output:201');
+  proc2Cached.context.processorKey = '127.0.0.2';
+  platform.configureAccessory(proc1Stale);
+  platform.configureAccessory(proc2Cached);
+
+  await platform.discoverDevices();
+  assert.strictEqual(unregistered.some((a) => a.UUID === proc1Stale.UUID), true, 'Proc1 stale accessory should be cleaned up');
+  assert.strictEqual(unregistered.some((a) => a.UUID === proc2Cached.UUID), false, 'Proc2 cached accessory must NOT be removed when Proc2 fails');
+  assert.strictEqual(registered.some((a) => a.UUID === 'homeworks-qs:127.0.0.1:output:101'), true);
+
+  mockApi.emit('shutdown');
+  await new Promise((resolve) => okHttpServer.close(resolve));
+}
+console.log('  ✓ Command queue TTL, mid-stream HTTP abort & partial-failure cleanup');
 
 console.log('✅ All homebridge-lutron-homeworks-qs tests passed!');

@@ -68,15 +68,17 @@ export declare class HomeWorksLipClient extends EventEmitter {
     private startHeartbeat;
     private handleIncomingData;
     private parseLipLine;
-    sendRaw(command: string): void;
+    sendRaw(command: string, options?: {
+        ttlMs?: number;
+    }): Promise<void>;
     private scheduleQueueDrain;
-    setOutputLevel(integrationId: number, level: number, fadeSeconds?: number): void;
+    setOutputLevel(integrationId: number, level: number, fadeSeconds?: number): Promise<void>;
     queryOutputLevel(integrationId: number): void;
-    pressButton(deviceId: number, componentNumber: number): void;
-    releaseButton(deviceId: number, componentNumber: number): void;
-    triggerButton(deviceId: number, componentNumber: number): void;
+    pressButton(deviceId: number, componentNumber: number): Promise<void>;
+    releaseButton(deviceId: number, componentNumber: number): Promise<void>;
+    triggerButton(deviceId: number, componentNumber: number): Promise<void>;
     queryLedState(deviceId: number, ledComponentNumber: number): void;
     queryTimeclockMode(timeclockId: number): void;
-    setTimeclockMode(timeclockId: number, modeIndex: number): void;
-    triggerTimeclockEvent(timeclockId: number, eventNumber: number): void;
+    setTimeclockMode(timeclockId: number, modeIndex: number): Promise<void>;
+    triggerTimeclockEvent(timeclockId: number, eventNumber: number): Promise<void>;
 }

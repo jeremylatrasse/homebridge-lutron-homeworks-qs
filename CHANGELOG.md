@@ -2,6 +2,12 @@
 
 All notable changes to `homebridge-lutron-homeworks-qs` are documented in this file.
 
+## [0.0.17] - 2026-12-19
+
+- **Command Queue TTL & HAP Failure Reporting:** `HomeWorksLipClient.sendRaw()` now drops queued commands that cannot be sent within 5 seconds (`ttlMs`) and rejects their promises instead of replaying stale commands after a reconnect; accessory `onSet` handlers now await commands and report `SERVICE_COMMUNICATION_FAILURE` to Apple Home on failure.
+- **Per-Processor Stale Accessory Cleanup:** `HomeWorksQsPlatform.discoverDevices()` now tracks `processorKey` per accessory and only unregisters stale cached accessories belonging to processors that loaded successfully.
+- **DbXmlInfo.xml Stream & Startup Retry Hardening:** Added `error`, `aborted`, and `close` handlers on HTTP responses/requests in `fetchHomeWorksDatabase()`, and scheduled automatic discovery retries (with exponential backoff up to 60s) when a processor is unreachable at startup.
+
 ## [0.0.16] - 2026-12-13
 
 - **Homebridge Verified Readiness:** Added `LICENSE` (Apache-2.0), guarded `HomeWorksLipClient` initialization and `discoverDevices()` against invalid `backupHost` rejections, fixed `accessoryOverrides` `required` array in `config.schema.json`, updated `README.md` installation and configuration docs, and expanded CI testing to Node `22`, `24`, and `26`.

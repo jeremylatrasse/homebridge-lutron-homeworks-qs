@@ -3,6 +3,16 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.HomeWorksGarageDoorAccessory = exports.HomeWorksTimeclockAccessory = exports.HomeWorksKeypadGroupedAccessory = exports.HomeWorksButtonAccessory = exports.HomeWorksOutputAccessory = void 0;
 exports.sanitizeHomeKitName = sanitizeHomeKitName;
 const settings_1 = require("./settings");
+async function sendOrFail(platform, label, action) {
+    try {
+        await action;
+    }
+    catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        platform.log.warn(`[${label}] Command failed: ${msg}`);
+        throw new platform.api.hap.HapStatusError(platform.api.hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE);
+    }
+}
 function sanitizeHomeKitName(rawName, fallback = 'HomeWorks Control') {
     if (typeof rawName !== 'string') {
         return fallback;
@@ -89,26 +99,21 @@ class HomeWorksOutputAccessory {
         this.service
             .getCharacteristic(Characteristic.On)
             .onGet(() => (this.client.outputLevels.get(this.output.integrationId) ?? 0) > 0)
-            .onSet((value) => {
+            .onSet(async (value) => {
             const on = Boolean(value);
             const current = this.client.outputLevels.get(this.output.integrationId) ?? 0;
-            if (on) {
-                const next = current > 0 ? current : (this.targetLevel > 0 ? this.targetLevel : 100);
-                this.client.setOutputLevel(this.output.integrationId, next);
-            }
-            else {
-                this.client.setOutputLevel(this.output.integrationId, 0);
-            }
+            const next = on ? (current > 0 ? current : (this.targetLevel > 0 ? this.targetLevel : 100)) : 0;
+            await sendOrFail(this.platform, displayName, this.client.setOutputLevel(this.output.integrationId, next));
         });
         this.service
             .getCharacteristic(Characteristic.Brightness)
             .onGet(() => Math.round(this.client.outputLevels.get(this.output.integrationId) ?? 0))
-            .onSet((value) => {
+            .onSet(async (value) => {
             const level = Math.min(100, Math.max(0, Math.round(Number(value))));
+            await sendOrFail(this.platform, displayName, this.client.setOutputLevel(this.output.integrationId, level));
             if (level > 0) {
                 this.targetLevel = level;
             }
-            this.client.setOutputLevel(this.output.integrationId, level);
         });
     }
     configureSwitch(displayName, isPulsed) {
@@ -117,12 +122,12 @@ class HomeWorksOutputAccessory {
         this.service
             .getCharacteristic(Characteristic.On)
             .onGet(() => (this.client.outputLevels.get(this.output.integrationId) ?? 0) > 0)
-            .onSet((value) => {
+            .onSet(async (value) => {
             const on = Boolean(value);
             if (isPulsed) {
                 if (on) {
                     this.platform.log.info(`[Output "${displayName}"] Pulsing #OUTPUT,${this.output.integrationId},1,100`);
-                    this.client.setOutputLevel(this.output.integrationId, 100);
+                    await sendOrFail(this.platform, displayName, this.client.setOutputLevel(this.output.integrationId, 100));
                     const resetTimer = setTimeout(() => {
                         this.service.updateCharacteristic(Characteristic.On, false);
                     }, 500);
@@ -130,7 +135,7 @@ class HomeWorksOutputAccessory {
                 }
                 return;
             }
-            this.client.setOutputLevel(this.output.integrationId, on ? 100 : 0);
+            await sendOrFail(this.platform, displayName, this.client.setOutputLevel(this.output.integrationId, on ? 100 : 0));
         });
     }
     configureFan(displayName) {
@@ -139,17 +144,17 @@ class HomeWorksOutputAccessory {
         this.service
             .getCharacteristic(Characteristic.On)
             .onGet(() => (this.client.outputLevels.get(this.output.integrationId) ?? 0) > 0)
-            .onSet((value) => {
+            .onSet(async (value) => {
             const on = Boolean(value);
             const current = this.client.outputLevels.get(this.output.integrationId) ?? 0;
-            this.client.setOutputLevel(this.output.integrationId, on ? (current > 0 ? current : 100) : 0);
+            await sendOrFail(this.platform, displayName, this.client.setOutputLevel(this.output.integrationId, on ? (current > 0 ? current : 100) : 0));
         });
         this.service
             .getCharacteristic(Characteristic.RotationSpeed)
             .onGet(() => Math.round(this.client.outputLevels.get(this.output.integrationId) ?? 0))
-            .onSet((value) => {
+            .onSet(async (value) => {
             const speed = Math.min(100, Math.max(0, Math.round(Number(value))));
-            this.client.setOutputLevel(this.output.integrationId, speed);
+            await sendOrFail(this.platform, displayName, this.client.setOutputLevel(this.output.integrationId, speed));
         });
     }
     configureShade(displayName) {
@@ -161,10 +166,10 @@ class HomeWorksOutputAccessory {
         this.service
             .getCharacteristic(Characteristic.TargetPosition)
             .onGet(() => Math.round(this.targetLevel))
-            .onSet((value) => {
+            .onSet(async (value) => {
             const pos = Math.min(100, Math.max(0, Math.round(Number(value))));
+            await sendOrFail(this.platform, displayName, this.client.setOutputLevel(this.output.integrationId, pos));
             this.targetLevel = pos;
-            this.client.setOutputLevel(this.output.integrationId, pos);
         });
         this.service
             .getCharacteristic(Characteristic.PositionState)
@@ -237,11 +242,11 @@ class HomeWorksButtonAccessory {
             }
             return false;
         })
-            .onSet((value) => {
+            .onSet(async (value) => {
             const on = Boolean(value);
             if (on || ledComp !== undefined) {
                 this.platform.log.info(`[Button "${displayName}"] Triggering #DEVICE,${this.device.integrationId},${this.button.componentNumber},3`);
-                this.client.triggerButton(this.device.integrationId, this.button.componentNumber);
+                await sendOrFail(this.platform, displayName, this.client.triggerButton(this.device.integrationId, this.button.componentNumber));
             }
             if (ledComp === undefined) {
                 const timer = setTimeout(() => {
@@ -309,11 +314,11 @@ class HomeWorksKeypadGroupedAccessory {
                 }
                 return false;
             })
-                .onSet((value) => {
+                .onSet(async (value) => {
                 const on = Boolean(value);
                 if (on || ledComp !== undefined) {
                     this.platform.log.info(`[Keypad "${keypadName}" / "${btnName}"] Triggering #DEVICE,${this.device.integrationId},${button.componentNumber},3`);
-                    this.client.triggerButton(this.device.integrationId, button.componentNumber);
+                    await sendOrFail(this.platform, `${keypadName} / ${btnName}`, this.client.triggerButton(this.device.integrationId, button.componentNumber));
                 }
                 if (ledComp === undefined) {
                     const timer = setTimeout(() => {
@@ -381,10 +386,10 @@ class HomeWorksTimeclockAccessory {
             const mode = this.client.timeclockModes.get(this.timeclock.integrationId);
             return mode === undefined ? true : mode !== this.suspendIndex;
         })
-            .onSet((value) => {
+            .onSet(async (value) => {
             const enabled = Boolean(value);
             const targetMode = enabled ? this.normalIndex : this.suspendIndex;
-            this.client.setTimeclockMode(this.timeclock.integrationId, targetMode);
+            await sendOrFail(this.platform, displayName, this.client.setTimeclockMode(this.timeclock.integrationId, targetMode));
         });
         this.client.on('timeclockMode', (timeclockId, mode) => {
             if (timeclockId === this.timeclock.integrationId) {
@@ -454,8 +459,8 @@ class HomeWorksGarageDoorAccessory {
         this.service
             .getCharacteristic(Characteristic.TargetDoorState)
             .onGet(() => this.targetDoorState)
-            .onSet((value) => {
-            this.handleTargetDoorStateSet(Number(value));
+            .onSet(async (value) => {
+            await this.handleTargetDoorStateSet(Number(value));
         });
         this.service
             .getCharacteristic(Characteristic.ObstructionDetected)
@@ -508,17 +513,17 @@ class HomeWorksGarageDoorAccessory {
             this.service.updateCharacteristic(Characteristic.TargetDoorState, this.targetDoorState);
         }
     }
-    triggerAction(targetId, label) {
+    async triggerAction(targetId, label) {
         if (this.config.actionType === 'button' && this.config.actionDeviceId !== undefined) {
             this.platform.log.info(`[GarageDoor "${this.config.name}"] ${label} -> #DEVICE,${this.config.actionDeviceId},${targetId},3`);
-            this.client.triggerButton(this.config.actionDeviceId, targetId);
+            await sendOrFail(this.platform, `GarageDoor ${this.config.name}`, this.client.triggerButton(this.config.actionDeviceId, targetId));
         }
         else {
             this.platform.log.info(`[GarageDoor "${this.config.name}"] ${label} -> #OUTPUT,${targetId},1,100`);
-            this.client.setOutputLevel(targetId, 100);
+            await sendOrFail(this.platform, `GarageDoor ${this.config.name}`, this.client.setOutputLevel(targetId, 100));
         }
     }
-    handleTargetDoorStateSet(target) {
+    async handleTargetDoorStateSet(target) {
         const { Characteristic } = this.platform;
         const now = Date.now();
         if (now - this.lastCommandAt < 1000) {
@@ -529,15 +534,16 @@ class HomeWorksGarageDoorAccessory {
         const isMoving = this.currentDoorState === Characteristic.CurrentDoorState.OPENING ||
             this.currentDoorState === Characteristic.CurrentDoorState.CLOSING;
         if (isMoving && this.config.stopOutputId !== undefined) {
+            await this.triggerAction(this.config.stopOutputId, 'Tap while moving -> STOP');
             this.clearTravelTimer();
             this.targetDoorState = target;
             this.currentDoorState = Characteristic.CurrentDoorState.STOPPED;
-            this.triggerAction(this.config.stopOutputId, 'Tap while moving -> STOP');
             this.service.updateCharacteristic(Characteristic.CurrentDoorState, this.currentDoorState);
             return;
         }
         const wantsOpen = target === Characteristic.TargetDoorState.OPEN;
         const targetId = wantsOpen ? this.config.openOutputId : this.config.closeOutputId;
+        await this.triggerAction(targetId, wantsOpen ? 'OPEN' : 'CLOSE');
         this.targetDoorState = wantsOpen
             ? Characteristic.TargetDoorState.OPEN
             : Characteristic.TargetDoorState.CLOSED;
@@ -545,7 +551,6 @@ class HomeWorksGarageDoorAccessory {
             ? Characteristic.CurrentDoorState.OPENING
             : Characteristic.CurrentDoorState.CLOSING;
         this.service.updateCharacteristic(Characteristic.CurrentDoorState, this.currentDoorState);
-        this.triggerAction(targetId, wantsOpen ? 'OPEN' : 'CLOSE');
         this.clearTravelTimer();
         if (this.config.travelTimeSeconds > 0) {
             this.travelTimer = setTimeout(() => {

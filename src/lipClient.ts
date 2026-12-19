@@ -104,6 +104,20 @@ export async function fetchHomeWorksDatabase(options: {
     const authHeader = `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`;
 
     return new Promise((resolve, reject) => {
+      let settled = false;
+      const finishResolve = (db: ParsedHomeWorksDatabase): void => {
+        if (!settled) {
+          settled = true;
+          resolve(db);
+        }
+      };
+      const finishReject = (err: unknown): void => {
+        if (!settled) {
+          settled = true;
+          reject(err instanceof Error ? err : new Error(String(err)));
+        }
+      };
+
       const req = http.get(
         {
           host: targetHost,
@@ -115,17 +129,26 @@ export async function fetchHomeWorksDatabase(options: {
         (res) => {
           if (!res.statusCode || res.statusCode < 200 || res.statusCode >= 300) {
             res.resume();
-            reject(new Error(`HTTP ${res.statusCode ?? 'unknown'} fetching /DbXmlInfo.xml from ${targetHost}:${port}`));
+            finishReject(new Error(`HTTP ${res.statusCode ?? 'unknown'} fetching /DbXmlInfo.xml from ${targetHost}:${port}`));
             return;
           }
           const chunks: Buffer[] = [];
           res.on('data', (chunk: Buffer) => chunks.push(chunk));
+          res.on('error', finishReject);
+          res.on('aborted', () => {
+            finishReject(new Error(`Connection aborted fetching /DbXmlInfo.xml from ${targetHost}:${port}`));
+          });
+          res.on('close', () => {
+            if (!settled) {
+              finishReject(new Error(`Response closed before completing /DbXmlInfo.xml from ${targetHost}:${port}`));
+            }
+          });
           res.on('end', () => {
             try {
               const xml = Buffer.concat(chunks).toString('utf8');
-              resolve(parseHomeWorksXml(xml));
+              finishResolve(parseHomeWorksXml(xml));
             } catch (err) {
-              reject(err);
+              finishReject(err);
             }
           });
         },
@@ -134,7 +157,12 @@ export async function fetchHomeWorksDatabase(options: {
       req.on('timeout', () => {
         req.destroy(new Error(`Timeout fetching /DbXmlInfo.xml from ${targetHost}:${port}`));
       });
-      req.on('error', reject);
+      req.on('error', finishReject);
+      req.on('close', () => {
+        if (!settled) {
+          finishReject(new Error(`Request closed before completing /DbXmlInfo.xml from ${targetHost}:${port}`));
+        }
+      });
     });
   };
 
@@ -150,6 +178,16 @@ export async function fetchHomeWorksDatabase(options: {
 
 type LipAuthState = 'disconnected' | 'connecting' | 'awaiting_login' | 'awaiting_password' | 'ready';
 
+interface QueuedCommand {
+  command: string;
+  expiresAt: number;
+  timer: NodeJS.Timeout;
+  resolve: () => void;
+  reject: (err: Error) => void;
+}
+
+const DEFAULT_COMMAND_TTL_MS = 5000;
+
 /**
  * Lutron Integration Protocol (LIP) TCP/Telnet client for HomeWorks QS (default port 23).
  */
@@ -164,7 +202,7 @@ export class HomeWorksLipClient extends EventEmitter {
   private isDestroyed = false;
   private activeHost: string;
   private buffer = '';
-  private commandQueue: string[] = [];
+  private commandQueue: QueuedCommand[] = [];
   private reconnectTimer?: NodeJS.Timeout;
   private heartbeatTimer?: NodeJS.Timeout;
   private connectTimeoutTimer?: NodeJS.Timeout;
@@ -217,7 +255,11 @@ export class HomeWorksLipClient extends EventEmitter {
   public stop(): void {
     this.isDestroyed = true;
     this.clearTimers();
-    this.commandQueue = [];
+    const pending = this.commandQueue.splice(0, this.commandQueue.length);
+    for (const item of pending) {
+      clearTimeout(item.timer);
+      item.reject(new Error(`[${this.config.host}] Command "${item.command}" cancelled: client stopped`));
+    }
     this.disconnect();
   }
 
@@ -484,17 +526,41 @@ export class HomeWorksLipClient extends EventEmitter {
     }
   }
 
-  public sendRaw(command: string): void {
+  public sendRaw(command: string, options?: { ttlMs?: number }): Promise<void> {
     const trimmed = command.trim();
     if (!trimmed) {
-      return;
+      return Promise.resolve();
     }
-    this.commandQueue.push(trimmed);
-    if (this.isReady()) {
-      this.scheduleQueueDrain();
-    } else if (this.authState === 'disconnected' && !this.isDestroyed) {
-      this.connect();
+    if (this.isDestroyed) {
+      return Promise.reject(new Error(`[${this.config.host}] Cannot send "${trimmed}": client is stopped`));
     }
+
+    const ttlMs = typeof options?.ttlMs === 'number' && options.ttlMs > 0 ? options.ttlMs : DEFAULT_COMMAND_TTL_MS;
+
+    return new Promise((resolve, reject) => {
+      const item: QueuedCommand = {
+        command: trimmed,
+        expiresAt: Date.now() + ttlMs,
+        timer: setTimeout(() => {
+          const idx = this.commandQueue.indexOf(item);
+          if (idx !== -1) {
+            this.commandQueue.splice(idx, 1);
+          }
+          this.log.warn(`[${this.config.host}] Dropping queued command "${trimmed}" after ${ttlMs}ms (processor offline).`);
+          reject(new Error(`[${this.config.host}] Command "${trimmed}" timed out after ${ttlMs}ms`));
+        }, ttlMs),
+        resolve,
+        reject,
+      };
+      item.timer.unref();
+
+      this.commandQueue.push(item);
+      if (this.isReady()) {
+        this.scheduleQueueDrain();
+      } else if (this.authState === 'disconnected' && !this.isDestroyed) {
+        this.connect();
+      }
+    });
   }
 
   private scheduleQueueDrain(): void {
@@ -502,9 +568,25 @@ export class HomeWorksLipClient extends EventEmitter {
       return;
     }
     const next = this.commandQueue.shift()!;
-    if (this.socket && !this.socket.destroyed && this.socket.writable !== false) {
-      this.log.debug(`[${this.config.host} TX] ${next}`);
-      this.socket.write(`${next}\r\n`);
+    clearTimeout(next.timer);
+    if (Date.now() > next.expiresAt) {
+      this.log.warn(`[${this.config.host}] Dropping expired command "${next.command}" before send.`);
+      next.reject(new Error(`[${this.config.host}] Command "${next.command}" expired before send`));
+    } else if (this.socket && !this.socket.destroyed && this.socket.writable !== false) {
+      this.log.debug(`[${this.config.host} TX] ${next.command}`);
+      try {
+        this.socket.write(`${next.command}\r\n`, (err) => {
+          if (err) {
+            next.reject(err);
+          } else {
+            next.resolve();
+          }
+        });
+      } catch (err) {
+        next.reject(err instanceof Error ? err : new Error(String(err)));
+      }
+    } else {
+      next.reject(new Error(`[${this.config.host}] Socket not writable for command "${next.command}"`));
     }
     if (this.commandQueue.length > 0) {
       this.drainTimer = setTimeout(() => {
@@ -516,53 +598,61 @@ export class HomeWorksLipClient extends EventEmitter {
 
   // --- High-Level Control & Query Commands ---
 
-  public setOutputLevel(integrationId: number, level: number, fadeSeconds?: number): void {
+  public async setOutputLevel(integrationId: number, level: number, fadeSeconds?: number): Promise<void> {
     const clamped = Math.min(100, Math.max(0, level));
     const rounded = Number(clamped.toFixed(2));
-    this.outputLevels.set(integrationId, rounded);
     const cmd =
       typeof fadeSeconds === 'number' && fadeSeconds >= 0
         ? `#OUTPUT,${integrationId},1,${rounded},${fadeSeconds}`
         : `#OUTPUT,${integrationId},1,${rounded}`;
-    this.sendRaw(cmd);
+    await this.sendRaw(cmd);
+    this.outputLevels.set(integrationId, rounded);
   }
 
   public queryOutputLevel(integrationId: number): void {
-    this.sendRaw(`?OUTPUT,${integrationId},1`);
+    void this.sendRaw(`?OUTPUT,${integrationId},1`).catch(() => {
+      // Query will be retried on next reconnect/ready event.
+    });
   }
 
-  public pressButton(deviceId: number, componentNumber: number): void {
-    this.sendRaw(`#DEVICE,${deviceId},${componentNumber},3`);
+  public async pressButton(deviceId: number, componentNumber: number): Promise<void> {
+    await this.sendRaw(`#DEVICE,${deviceId},${componentNumber},3`);
   }
 
-  public releaseButton(deviceId: number, componentNumber: number): void {
-    this.sendRaw(`#DEVICE,${deviceId},${componentNumber},4`);
+  public async releaseButton(deviceId: number, componentNumber: number): Promise<void> {
+    await this.sendRaw(`#DEVICE,${deviceId},${componentNumber},4`);
   }
 
-  public triggerButton(deviceId: number, componentNumber: number): void {
-    this.pressButton(deviceId, componentNumber);
+  public async triggerButton(deviceId: number, componentNumber: number): Promise<void> {
+    await this.pressButton(deviceId, componentNumber);
     const timer = setTimeout(() => {
       if (!this.isDestroyed) {
-        this.releaseButton(deviceId, componentNumber);
+        void this.releaseButton(deviceId, componentNumber).catch(() => {
+          // Ignore release failures if processor disconnected after press.
+        });
       }
     }, 100);
     timer.unref();
   }
 
   public queryLedState(deviceId: number, ledComponentNumber: number): void {
-    this.sendRaw(`?DEVICE,${deviceId},${ledComponentNumber},9`);
+    void this.sendRaw(`?DEVICE,${deviceId},${ledComponentNumber},9`).catch(() => {
+      // Query will be retried on next reconnect/ready event.
+    });
   }
 
   public queryTimeclockMode(timeclockId: number): void {
-    this.sendRaw(`?TIMECLOCK,${timeclockId},1`);
+    void this.sendRaw(`?TIMECLOCK,${timeclockId},1`).catch(() => {
+      // Query will be retried on next reconnect/ready event.
+    });
   }
 
-  public setTimeclockMode(timeclockId: number, modeIndex: number): void {
+  public async setTimeclockMode(timeclockId: number, modeIndex: number): Promise<void> {
+    await this.sendRaw(`#TIMECLOCK,${timeclockId},1,${modeIndex}`);
     this.timeclockModes.set(timeclockId, modeIndex);
-    this.sendRaw(`#TIMECLOCK,${timeclockId},1,${modeIndex}`);
   }
 
-  public triggerTimeclockEvent(timeclockId: number, eventNumber: number): void {
-    this.sendRaw(`#TIMECLOCK,${timeclockId},5,${eventNumber}`);
+  public async triggerTimeclockEvent(timeclockId: number, eventNumber: number): Promise<void> {
+    await this.sendRaw(`#TIMECLOCK,${timeclockId},5,${eventNumber}`);
   }
 }

@@ -55,6 +55,15 @@ export declare class HomeWorksQsPlatform implements DynamicPlatformPlugin {
     readonly Characteristic: typeof Characteristic;
     readonly accessories: PlatformAccessory[];
     private readonly clients;
+    private readonly loadedProcessorIndices;
+    private readonly loadedProcessorKeys;
+    private readonly seenOutputIds;
+    private readonly seenDeviceIds;
+    private readonly seenTimeclockIds;
+    private readonly activeUUIDs;
+    private discoveryRetryTimer?;
+    private discoveryRetryDelayMs;
+    private isShutDown;
     private readonly normalizedConfig;
     private readonly registeredPlatformName;
     constructor(log: Logger, config: PlatformConfig, api: API);

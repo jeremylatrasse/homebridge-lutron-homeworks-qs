@@ -159,6 +159,15 @@ class HomeWorksQsPlatform {
     Characteristic;
     accessories = [];
     clients = [];
+    loadedProcessorIndices = new Set();
+    loadedProcessorKeys = new Set();
+    seenOutputIds = new Set();
+    seenDeviceIds = new Set();
+    seenTimeclockIds = new Set();
+    activeUUIDs = new Set();
+    discoveryRetryTimer;
+    discoveryRetryDelayMs = 15_000;
+    isShutDown = false;
     normalizedConfig;
     registeredPlatformName;
     constructor(log, config, api) {
@@ -179,6 +188,11 @@ class HomeWorksQsPlatform {
             });
         });
         this.api.on('shutdown', () => {
+            this.isShutDown = true;
+            if (this.discoveryRetryTimer) {
+                clearTimeout(this.discoveryRetryTimer);
+                this.discoveryRetryTimer = undefined;
+            }
             for (const client of this.clients) {
                 client.stop();
             }
@@ -189,6 +203,13 @@ class HomeWorksQsPlatform {
         this.accessories.push(accessory);
     }
     async discoverDevices() {
+        if (this.isShutDown) {
+            return;
+        }
+        if (this.discoveryRetryTimer) {
+            clearTimeout(this.discoveryRetryTimer);
+            this.discoveryRetryTimer = undefined;
+        }
         if (typeof this.api.isHapEnabled === 'function' && !this.api.isHapEnabled()) {
             this.log.warn('HAP is disabled on this Homebridge bridge — HomeWorksQS publishes bridged HAP accessories and requires HAP to be enabled.');
             return;
@@ -202,12 +223,14 @@ class HomeWorksQsPlatform {
             this.log.warn('No HomeWorks QS processors configured.');
             return;
         }
-        const activeUUIDs = new Set();
-        const seenOutputIds = new Set();
-        const seenDeviceIds = new Set();
-        const seenTimeclockIds = new Set();
         const pendingRegistrations = [];
+        const newlyLoadedKeys = new Set();
+        let retryNeeded = false;
+        let hasUnloadedProcessors = false;
         for (const [idx, proc] of processors.entries()) {
+            if (this.loadedProcessorIndices.has(idx)) {
+                continue;
+            }
             if (!proc.host) {
                 this.log.warn(`Processor #${idx + 1} (${proc.name}) is missing host/IP. Skipping.`);
                 continue;
@@ -239,6 +262,8 @@ class HomeWorksQsPlatform {
             catch (err) {
                 const msg = err instanceof Error ? err.message : String(err);
                 this.log.error(`[${proc.name}] Failed to fetch DbXmlInfo.xml from ${proc.host}:${proc.httpPort}: ${msg}`);
+                retryNeeded = true;
+                hasUnloadedProcessors = true;
                 continue;
             }
             let client;
@@ -258,6 +283,10 @@ class HomeWorksQsPlatform {
                 continue;
             }
             this.clients.push(client);
+            const processorKey = proc.host.toLowerCase();
+            this.loadedProcessorIndices.add(idx);
+            this.loadedProcessorKeys.add(processorKey);
+            newlyLoadedKeys.add(processorKey);
             const includeAreas = proc.includeAreas || [];
             const excludeAreas = proc.excludeAreas || [];
             const overrideMap = new Map();
@@ -277,7 +306,7 @@ class HomeWorksQsPlatform {
             }
             const outputsToExpose = proc.exposeOutputs
                 ? db.outputs.filter((o) => {
-                    if (seenOutputIds.has(o.integrationId)) {
+                    if (this.seenOutputIds.has(o.integrationId)) {
                         return false;
                     }
                     if (overrideMap.get(o.integrationId)?.hidden || hiddenGarageOutputIds.has(o.integrationId)) {
@@ -286,48 +315,49 @@ class HomeWorksQsPlatform {
                     if (!shouldIncludeArea(o.areaPath, includeAreas, excludeAreas)) {
                         return false;
                     }
-                    seenOutputIds.add(o.integrationId);
+                    this.seenOutputIds.add(o.integrationId);
                     return true;
                 })
                 : [];
             const devicesToExpose = db.devices.filter((d) => {
-                if (d.buttons.length === 0 || seenDeviceIds.has(d.integrationId)) {
+                if (d.buttons.length === 0 || this.seenDeviceIds.has(d.integrationId)) {
                     return false;
                 }
                 const allowed = d.isPhantom
                     ? proc.exposePhantomButtons !== false && shouldIncludeArea(d.areaPath, includeAreas, excludeAreas)
                     : proc.exposePhysicalKeypads === true && shouldIncludeArea(d.areaPath, includeAreas, excludeAreas);
                 if (allowed) {
-                    seenDeviceIds.add(d.integrationId);
+                    this.seenDeviceIds.add(d.integrationId);
                 }
                 return allowed;
             });
             const timeclocksToExpose = proc.exposeTimeclocks !== false && includeAreas.length === 0
                 ? db.timeclocks.filter((tc) => {
-                    if (tc.integrationId <= 0 || seenTimeclockIds.has(tc.integrationId)) {
+                    if (tc.integrationId <= 0 || this.seenTimeclockIds.has(tc.integrationId)) {
                         return false;
                     }
-                    seenTimeclockIds.add(tc.integrationId);
+                    this.seenTimeclockIds.add(tc.integrationId);
                     return true;
                 })
                 : [];
-            const processorKey = proc.host.toLowerCase();
             const keypadMode = proc.keypadAccessoryMode === 'individual' ? 'individual' : 'grouped';
             let totalSelectedCount = 0;
             const prefixAreaName = proc.prefixAreaName !== false;
             for (const output of outputsToExpose) {
                 totalSelectedCount++;
                 const uuid = this.api.hap.uuid.generate(`homeworks-qs:${processorKey}:output:${output.integrationId}`);
-                activeUUIDs.add(uuid);
+                this.activeUUIDs.add(uuid);
                 const displayName = buildOutputDisplayName(output, prefixAreaName, overrideMap.get(output.integrationId));
                 const existing = this.accessories.find((a) => a.UUID === uuid);
                 if (existing) {
                     existing.displayName = displayName;
+                    existing.context.processorKey = processorKey;
                     new platformAccessory_1.HomeWorksOutputAccessory(this, existing, client, output);
                     this.api.updatePlatformAccessories([existing]);
                 }
                 else {
                     const acc = new this.api.platformAccessory(displayName, uuid);
+                    acc.context.processorKey = processorKey;
                     new platformAccessory_1.HomeWorksOutputAccessory(this, acc, client, output);
                     pendingRegistrations.push(acc);
                 }
@@ -336,7 +366,7 @@ class HomeWorksQsPlatform {
                 if (keypadMode === 'grouped') {
                     totalSelectedCount++;
                     const uuid = this.api.hap.uuid.generate(`homeworks-qs:${processorKey}:device:${device.integrationId}:grouped`);
-                    activeUUIDs.add(uuid);
+                    this.activeUUIDs.add(uuid);
                     const rawName = device.areaName && !device.name.toLowerCase().startsWith(device.areaName.toLowerCase())
                         ? `${device.areaName} ${device.name}`
                         : device.name;
@@ -344,11 +374,13 @@ class HomeWorksQsPlatform {
                     const existing = this.accessories.find((a) => a.UUID === uuid);
                     if (existing) {
                         existing.displayName = displayName;
+                        existing.context.processorKey = processorKey;
                         new platformAccessory_1.HomeWorksKeypadGroupedAccessory(this, existing, client, device);
                         this.api.updatePlatformAccessories([existing]);
                     }
                     else {
                         const acc = new this.api.platformAccessory(displayName, uuid);
+                        acc.context.processorKey = processorKey;
                         new platformAccessory_1.HomeWorksKeypadGroupedAccessory(this, acc, client, device);
                         pendingRegistrations.push(acc);
                     }
@@ -357,16 +389,18 @@ class HomeWorksQsPlatform {
                     for (const button of device.buttons) {
                         totalSelectedCount++;
                         const uuid = this.api.hap.uuid.generate(`homeworks-qs:${processorKey}:device:${device.integrationId}:btn:${button.componentNumber}`);
-                        activeUUIDs.add(uuid);
+                        this.activeUUIDs.add(uuid);
                         const displayName = (0, platformAccessory_1.sanitizeHomeKitName)(button.displayName, `${device.name} Button ${button.componentNumber}`);
                         const existing = this.accessories.find((a) => a.UUID === uuid);
                         if (existing) {
                             existing.displayName = displayName;
+                            existing.context.processorKey = processorKey;
                             new platformAccessory_1.HomeWorksButtonAccessory(this, existing, client, device, button);
                             this.api.updatePlatformAccessories([existing]);
                         }
                         else {
                             const acc = new this.api.platformAccessory(displayName, uuid);
+                            acc.context.processorKey = processorKey;
                             new platformAccessory_1.HomeWorksButtonAccessory(this, acc, client, device, button);
                             pendingRegistrations.push(acc);
                         }
@@ -376,16 +410,18 @@ class HomeWorksQsPlatform {
             for (const tc of timeclocksToExpose) {
                 totalSelectedCount++;
                 const uuid = this.api.hap.uuid.generate(`homeworks-qs:${processorKey}:timeclock:${tc.integrationId}`);
-                activeUUIDs.add(uuid);
+                this.activeUUIDs.add(uuid);
                 const displayName = (0, platformAccessory_1.sanitizeHomeKitName)(tc.name, `Timeclock ${tc.integrationId}`);
                 const existing = this.accessories.find((a) => a.UUID === uuid);
                 if (existing) {
                     existing.displayName = displayName;
+                    existing.context.processorKey = processorKey;
                     new platformAccessory_1.HomeWorksTimeclockAccessory(this, existing, client, tc);
                     this.api.updatePlatformAccessories([existing]);
                 }
                 else {
                     const acc = new this.api.platformAccessory(displayName, uuid);
+                    acc.context.processorKey = processorKey;
                     new platformAccessory_1.HomeWorksTimeclockAccessory(this, acc, client, tc);
                     pendingRegistrations.push(acc);
                 }
@@ -393,16 +429,18 @@ class HomeWorksQsPlatform {
             for (const gd of garageDoors) {
                 totalSelectedCount++;
                 const uuid = this.api.hap.uuid.generate(`homeworks-qs:${processorKey}:garage:${gd.openOutputId}:${gd.closeOutputId}`);
-                activeUUIDs.add(uuid);
+                this.activeUUIDs.add(uuid);
                 const displayName = (0, platformAccessory_1.sanitizeHomeKitName)(gd.name, 'Garage Door');
                 const existing = this.accessories.find((a) => a.UUID === uuid);
                 if (existing) {
                     existing.displayName = displayName;
+                    existing.context.processorKey = processorKey;
                     new platformAccessory_1.HomeWorksGarageDoorAccessory(this, existing, client, gd);
                     this.api.updatePlatformAccessories([existing]);
                 }
                 else {
                     const acc = new this.api.platformAccessory(displayName, uuid);
+                    acc.context.processorKey = processorKey;
                     new platformAccessory_1.HomeWorksGarageDoorAccessory(this, acc, client, gd);
                     pendingRegistrations.push(acc);
                 }
@@ -435,9 +473,19 @@ class HomeWorksQsPlatform {
             });
             client.start();
         }
-        // Unregister stale cached accessories BEFORE registering new ones so freed slots (e.g., 0.0.1 -> 0.0.2 or excluded areas) are available immediately.
-        const staleForCleanup = this.accessories.filter((acc) => !activeUUIDs.has(acc.UUID));
-        if (staleForCleanup.length > 0 && activeUUIDs.size > 0) {
+        // Only clean up stale accessories belonging to processors that loaded properly on this run
+        // (or untagged legacy accessories when every configured processor loaded).
+        const staleForCleanup = this.accessories.filter((acc) => {
+            if (this.activeUUIDs.has(acc.UUID)) {
+                return false;
+            }
+            const accProcKey = typeof acc.context?.processorKey === 'string' ? acc.context.processorKey : undefined;
+            if (accProcKey) {
+                return newlyLoadedKeys.has(accProcKey);
+            }
+            return !hasUnloadedProcessors && newlyLoadedKeys.size > 0;
+        });
+        if (staleForCleanup.length > 0 && newlyLoadedKeys.size > 0) {
             this.log.info(`Cleaning up ${staleForCleanup.length} stale HomeWorks QS accessory/accessories from cache.`);
             this.api.unregisterPlatformAccessories(settings_1.PLUGIN_NAME, this.registeredPlatformName, staleForCleanup);
             for (const removed of staleForCleanup) {
@@ -450,6 +498,19 @@ class HomeWorksQsPlatform {
         if (pendingRegistrations.length > 0) {
             this.api.registerPlatformAccessories(settings_1.PLUGIN_NAME, this.registeredPlatformName, pendingRegistrations);
             this.accessories.push(...pendingRegistrations);
+        }
+        if (retryNeeded && !this.isShutDown) {
+            const delayMs = this.discoveryRetryDelayMs;
+            this.discoveryRetryDelayMs = Math.min(60_000, this.discoveryRetryDelayMs * 2);
+            this.log.warn(`Retrying DbXmlInfo.xml discovery for unreachable processor(s) in ${Math.round(delayMs / 1000)}s...`);
+            this.discoveryRetryTimer = setTimeout(() => {
+                this.discoveryRetryTimer = undefined;
+                this.discoverDevices().catch((err) => {
+                    const msg = err instanceof Error ? err.message : String(err);
+                    this.log.error(`Unexpected error during discovery retry: ${msg}`);
+                });
+            }, delayMs);
+            this.discoveryRetryTimer.unref();
         }
     }
 }
