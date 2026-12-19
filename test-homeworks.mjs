@@ -485,4 +485,56 @@ console.log('  ✓ Homebridge 2.5.1 & Node 26 compatibility checks');
 }
 console.log('  ✓ Command queue TTL, mid-stream HTTP abort & partial-failure cleanup');
 
+// 7. Status queries (?OUTPUT, ?DEVICE, ?TIMECLOCK) are exempt from sendRaw TTL
+{
+  const queryTx = [];
+  const queryServer = net.createServer((socket) => {
+    socket.write('login: ');
+    let buf = '';
+    socket.on('data', (chunk) => {
+      buf += chunk.toString('utf8');
+      if (buf.includes('lutron\r\n') && !buf.includes('LOGIN_SENT')) {
+        buf += 'LOGIN_SENT';
+        socket.write('password: ');
+        return;
+      }
+      if (buf.includes('LOGIN_SENT') && buf.split('lutron\r\n').length >= 3) {
+        if (!buf.includes('PROMPT_SENT')) {
+          buf += 'PROMPT_SENT';
+          setTimeout(() => {
+            if (!socket.destroyed) {
+              socket.write('QNET> ');
+            }
+          }, 120);
+        } else {
+          queryTx.push(chunk.toString('utf8'));
+        }
+      }
+    });
+  });
+  await new Promise((resolve) => queryServer.listen(0, '127.0.0.1', resolve));
+  const queryPort = queryServer.address().port;
+
+  const queryLip = new HomeWorksLipClient(
+    { host: '127.0.0.1', port: queryPort, reconnectInterval: 1 },
+    silentLog,
+  );
+  const q1 = queryLip.sendRaw('?OUTPUT,10,1');
+  const q2 = queryLip.sendRaw('?DEVICE,20,1,9');
+  const q3 = queryLip.sendRaw('?TIMECLOCK,30,1');
+  const cmdTimeout = assert.rejects(queryLip.sendRaw('#OUTPUT,10,1,100', { ttlMs: 40 }), /timed out/i);
+
+  await Promise.all([q1, q2, q3, cmdTimeout]);
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  const combined = queryTx.join('');
+  assert.ok(combined.includes('?OUTPUT,10,1'));
+  assert.ok(combined.includes('?DEVICE,20,1,9'));
+  assert.ok(combined.includes('?TIMECLOCK,30,1'));
+  assert.strictEqual(combined.includes('#OUTPUT,10,1,100'), false);
+
+  queryLip.stop();
+  await new Promise((resolve) => queryServer.close(resolve));
+}
+console.log('  ✓ Status queries exempt from sendRaw TTL');
+
 console.log('✅ All homebridge-lutron-homeworks-qs tests passed!');

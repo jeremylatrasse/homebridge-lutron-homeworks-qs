@@ -2,6 +2,10 @@
 
 All notable changes to `homebridge-lutron-homeworks-qs` are documented in this file.
 
+## [0.0.19] - 2026-12-19
+
+- **Exempt Status Queries from Command Queue TTL:** `HomeWorksLipClient.sendRaw()` now exempts status queries (`?OUTPUT`, `?DEVICE`, `?TIMECLOCK` / `ttlMs: null`) from the 5-second command timeout, so large installations with >200 outputs/LEDs/timeclocks finish draining their initial `ready` status queries without dropping items.
+
 ## [0.0.17] - 2026-12-19
 
 - **Command Queue TTL & HAP Failure Reporting:** `HomeWorksLipClient.sendRaw()` now drops queued commands that cannot be sent within 5 seconds (`ttlMs`) and rejects their promises instead of replaying stale commands after a reconnect; accessory `onSet` handlers now await commands and report `SERVICE_COMMUNICATION_FAILURE` to Apple Home on failure.

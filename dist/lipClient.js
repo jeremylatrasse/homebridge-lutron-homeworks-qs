@@ -236,7 +236,9 @@ class HomeWorksLipClient extends node_events_1.EventEmitter {
         this.clearTimers();
         const pending = this.commandQueue.splice(0, this.commandQueue.length);
         for (const item of pending) {
-            clearTimeout(item.timer);
+            if (item.timer) {
+                clearTimeout(item.timer);
+            }
             item.reject(new Error(`[${this.config.host}] Command "${item.command}" cancelled: client stopped`));
         }
         this.disconnect();
@@ -492,23 +494,30 @@ class HomeWorksLipClient extends node_events_1.EventEmitter {
         if (this.isDestroyed) {
             return Promise.reject(new Error(`[${this.config.host}] Cannot send "${trimmed}": client is stopped`));
         }
-        const ttlMs = typeof options?.ttlMs === 'number' && options.ttlMs > 0 ? options.ttlMs : DEFAULT_COMMAND_TTL_MS;
+        const isStatusQuery = trimmed.startsWith('?');
+        const ttlMs = options?.ttlMs === null || (options?.ttlMs === undefined && isStatusQuery)
+            ? null
+            : typeof options?.ttlMs === 'number' && options.ttlMs > 0
+                ? options.ttlMs
+                : DEFAULT_COMMAND_TTL_MS;
         return new Promise((resolve, reject) => {
             const item = {
                 command: trimmed,
-                expiresAt: Date.now() + ttlMs,
-                timer: setTimeout(() => {
+                expiresAt: ttlMs !== null ? Date.now() + ttlMs : null,
+                resolve,
+                reject,
+            };
+            if (ttlMs !== null) {
+                item.timer = setTimeout(() => {
                     const idx = this.commandQueue.indexOf(item);
                     if (idx !== -1) {
                         this.commandQueue.splice(idx, 1);
                     }
                     this.log.warn(`[${this.config.host}] Dropping queued command "${trimmed}" after ${ttlMs}ms (processor offline).`);
                     reject(new Error(`[${this.config.host}] Command "${trimmed}" timed out after ${ttlMs}ms`));
-                }, ttlMs),
-                resolve,
-                reject,
-            };
-            item.timer.unref();
+                }, ttlMs);
+                item.timer.unref();
+            }
             this.commandQueue.push(item);
             if (this.isReady()) {
                 this.scheduleQueueDrain();
@@ -523,8 +532,10 @@ class HomeWorksLipClient extends node_events_1.EventEmitter {
             return;
         }
         const next = this.commandQueue.shift();
-        clearTimeout(next.timer);
-        if (Date.now() > next.expiresAt) {
+        if (next.timer) {
+            clearTimeout(next.timer);
+        }
+        if (next.expiresAt !== null && Date.now() > next.expiresAt) {
             this.log.warn(`[${this.config.host}] Dropping expired command "${next.command}" before send.`);
             next.reject(new Error(`[${this.config.host}] Command "${next.command}" expired before send`));
         }
@@ -565,7 +576,7 @@ class HomeWorksLipClient extends node_events_1.EventEmitter {
         this.outputLevels.set(integrationId, rounded);
     }
     queryOutputLevel(integrationId) {
-        void this.sendRaw(`?OUTPUT,${integrationId},1`).catch(() => {
+        void this.sendRaw(`?OUTPUT,${integrationId},1`, { ttlMs: null }).catch(() => {
             // Query will be retried on next reconnect/ready event.
         });
     }
@@ -587,12 +598,12 @@ class HomeWorksLipClient extends node_events_1.EventEmitter {
         timer.unref();
     }
     queryLedState(deviceId, ledComponentNumber) {
-        void this.sendRaw(`?DEVICE,${deviceId},${ledComponentNumber},9`).catch(() => {
+        void this.sendRaw(`?DEVICE,${deviceId},${ledComponentNumber},9`, { ttlMs: null }).catch(() => {
             // Query will be retried on next reconnect/ready event.
         });
     }
     queryTimeclockMode(timeclockId) {
-        void this.sendRaw(`?TIMECLOCK,${timeclockId},1`).catch(() => {
+        void this.sendRaw(`?TIMECLOCK,${timeclockId},1`, { ttlMs: null }).catch(() => {
             // Query will be retried on next reconnect/ready event.
         });
     }

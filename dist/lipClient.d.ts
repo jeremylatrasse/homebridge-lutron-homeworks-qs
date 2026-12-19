@@ -69,7 +69,7 @@ export declare class HomeWorksLipClient extends EventEmitter {
     private handleIncomingData;
     private parseLipLine;
     sendRaw(command: string, options?: {
-        ttlMs?: number;
+        ttlMs?: number | null;
     }): Promise<void>;
     private scheduleQueueDrain;
     setOutputLevel(integrationId: number, level: number, fadeSeconds?: number): Promise<void>;
