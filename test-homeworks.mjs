@@ -357,7 +357,12 @@ console.log('  ✓ Homebridge 2.5.1 & Node 26 compatibility checks');
       if (buf.includes('LOGIN_SENT') && buf.split('lutron\r\n').length >= 3) {
         if (!buf.includes('PROMPT_SENT')) {
           buf += 'PROMPT_SENT';
-          socket.write('QNET> ');
+          // Delay QNET> prompt so a 40ms TTL command expires deterministically before ready
+          setTimeout(() => {
+            if (!socket.destroyed) {
+              socket.write('QNET> ');
+            }
+          }, 120);
         } else {
           receivedAfterReconnect.push(chunk.toString('utf8'));
         }
@@ -370,8 +375,7 @@ console.log('  ✓ Homebridge 2.5.1 & Node 26 compatibility checks');
     { host: '127.0.0.1', port: latePort, reconnectInterval: 1 },
     silentLog,
   );
-  await assert.rejects(lateLip.sendRaw('#OUTPUT,99,1,100', { ttlMs: 1 }), /timed out|expired/i);
-  lateLip.start();
+  await assert.rejects(lateLip.sendRaw('#OUTPUT,99,1,100', { ttlMs: 40 }), /timed out|expired/i);
   await new Promise((resolve) => lateLip.once('ready', resolve));
   await new Promise((resolve) => setTimeout(resolve, 60));
   assert.strictEqual(receivedAfterReconnect.join('').includes('#OUTPUT,99,1,100'), false);
